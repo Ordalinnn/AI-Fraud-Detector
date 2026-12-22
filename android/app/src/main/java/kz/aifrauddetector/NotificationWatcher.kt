@@ -31,20 +31,7 @@ class NotificationWatcher : NotificationListenerService() {
         missed?.forEach { onNotificationPosted(it) }
     }
 
-    private fun hideTest(sbn: StatusBarNotification, at: Long) {
-        if (Messages.groupOf(sbn.packageName) == null || sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        val system = android.content.res.Resources.getSystem()
-        val id = system.getIdentifier("redacted_notification_message", "string", "android")
-        val text = candidateTexts(sbn.notification.extras).joinToString("|")
-        Log.i("HideTest", "at $at ms hidden=${id != 0 && text == system.getString(id)} id=$id text=${text.take(44)}")
-    }
-
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        hideTest(sbn, 0)
-        val h = android.os.Handler(android.os.Looper.getMainLooper())
-        if (Messages.groupOf(sbn.packageName) != null) for (d in longArrayOf(500, 1500, 3000, 6000, 10000)) h.postDelayed({
-            try { getActiveNotifications(arrayOf(sbn.key))?.forEach { hideTest(it, d) } } catch (e: Exception) { Log.i("HideTest", "at $d ms $e") }
-        }, d)
         try {
             handle(sbn)
         } catch (e: Exception) {
@@ -59,10 +46,15 @@ class NotificationWatcher : NotificationListenerService() {
         if (!store.isGroupEnabled(group)) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        store.checkedUntil = maxOf(store.checkedUntil, sbn.postTime)
 
         val texts = Messages.newTexts(sbn.packageName, candidateTexts(n.extras), cache)
-        if (texts.isEmpty()) return
+        if (texts.isNotEmpty()) check(texts, sbn.packageName, group, store)
+        // Only now: if the phone stops the app before this line, the message
+        // gets checked when Android connects us again.
+        store.checkedUntil = maxOf(store.checkedUntil, sbn.postTime)
+    }
+
+    private fun check(texts: List<String>, app: String, group: String, store: Store) {
         val scorer = Scorer.get(this)
         val sensitivity = store.sensitivity
         for (text in texts) {
@@ -71,7 +63,7 @@ class NotificationWatcher : NotificationListenerService() {
             val r = scorer.analyze(text)
             if (sensitivity.warns(r)) {
                 val alert = Store.Alert(
-                    id = (sbn.packageName + text).hashCode(),
+                    id = (app + text).hashCode(),
                     time = System.currentTimeMillis(),
                     app = Alerts.appLabel(this, group),
                     text = text,

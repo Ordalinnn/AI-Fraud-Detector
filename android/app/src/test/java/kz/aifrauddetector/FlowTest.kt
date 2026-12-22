@@ -233,16 +233,30 @@ class FlowTest {
         assertTrue(!screenShowsTheRestrictedHint(accessOn = true))
     }
 
-    @Test
-    fun olderAndroidGetsNoRestrictedHint() {
+    private fun onAndroid(sdk: Int, check: () -> Unit) {
         val version = android.os.Build.VERSION::class.java
         val real = android.os.Build.VERSION.SDK_INT
-        ReflectionHelpers.setStaticField(version, "SDK_INT", 32) // Android 12
-        try {
-            assertTrue(!screenShowsTheRestrictedHint(accessOn = false))
-        } finally {
-            ReflectionHelpers.setStaticField(version, "SDK_INT", real)
+        ReflectionHelpers.setStaticField(version, "SDK_INT", sdk)
+        try { check() } finally { ReflectionHelpers.setStaticField(version, "SDK_INT", real) }
+    }
+
+    @Test
+    fun olderAndroidGetsNoRestrictedHint() = onAndroid(32) {
+        assertTrue(!screenShowsTheRestrictedHint(accessOn = false))
+    }
+
+    /** Android 15 hides some messages from us: the screen says so. */
+    @Test
+    fun theScreenSaysThatAndroidHidesMessages() {
+        fun saysIt(): Boolean {
+            android.provider.Settings.Secure.putString(ctx.contentResolver, "enabled_notification_listeners",
+                android.content.ComponentName(ctx, NotificationWatcher::class.java).flattenToString())
+            val screen = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.decorView
+            return views(screen).filterIsInstance<android.widget.TextView>()
+                .any { it.text.toString() == ctx.getString(R.string.hidden_messages) }
         }
+        onAndroid(34) { assertTrue(!saysIt()) }
+        onAndroid(35) { assertTrue(saysIt()) }
     }
 
     /** A phone has a list of languages; the first one we have texts in must win. */

@@ -3,6 +3,7 @@
 # install the APK, grant notification access, check that the app runs its
 # full model there (not the light fallback of Scorer.kt), send a scam SMS in
 # Russian and one in Latin letters and check that our app warns about both.
+# Then stop the app, as phones do, and check a scam SMS that came meanwhile.
 # Then get the notification access the way people who install from a file do.
 set -u
 APK=${1:-AI-Fraud-Detector.apk}
@@ -17,8 +18,8 @@ adb shell am start -W -n $PKG/.MainActivity
 sleep 6
 adb exec-out screencap -p > "$OUT/1_main_screen.png"
 
-# The system binds the listener asynchronously after allow_listener; an SMS
-# that arrives before that is never seen (this made the check flaky).
+# The system binds the listener asynchronously after allow_listener; until
+# then the app sees no SMS (this made the check flaky).
 for i in $(seq 1 30); do
   adb shell dumpsys notification | sed -n '/Live notification listeners/,/Snoozed notification listeners/p' | grep -q "$PKG" && break
   sleep 1
@@ -101,6 +102,24 @@ if [ "$ours" -lt 2 ]; then
 fi
 echo "::notice title=emulator::end-to-end OK: scam SMS -> fraud warning ($ours warnings)"
 
+# --- The phone stops the app ---
+# Android connects it again later. The SMS that came in between is still in the
+# notification shade, and the app must check it there.
+adb shell su 0 kill -9 "$(adb shell pidof $PKG | tr -d '\r')"
+adb emu sms send 7005550102 "Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+for i in $(seq 1 60); do
+  adb shell dumpsys notification --noredact > "$OUT/now.txt"
+  now=$(ours_in "$OUT/now.txt")
+  [ "$now" -gt "$ours" ] && break
+  sleep 1
+done
+rm -f "$OUT/now.txt"
+if [ "$now" -le "$ours" ]; then
+  echo "::error title=emulator::the app was stopped, a scam SMS came, and there was no warning once it was back"
+  exit 1
+fi
+echo "::notice title=emulator::the app was stopped, a scam SMS came: it warned once it was back"
+
 # --- For people who install the APK from a file ---
 # Android 13+ refuses such an app the notification access until they allow it
 # in the app info; the hint on our main screen (restricted_hint) says how.
@@ -161,6 +180,8 @@ follow_hint() {
   quoted() { ours restricted_hint | grep -oP '«\K[^»]+' | sed -n "$1p"; }
   turn_access_on() { our_screen; tap $PKG "$(ours btn_grant_access)" && tap "$ANDROID" "AI Fraud Detector" && tap "$ANDROID" "$switch"; }
   walk() {
+    adb shell cmd notification disallow_listener $PKG/$PKG.NotificationWatcher
+    adb shell appops set $PKG ACCESS_RESTRICTED_SETTINGS deny # as after an install from a file
     access_is off && turn_access_on && look_for "$ANDROID" "$(quoted 1)|$(quoted 2)" && tap "$ANDROID" "$ok" && # refused
       our_screen && screenshot 3_hint_$lang &&
       tap $PKG "$(ours btn_app_info)" && tap "$ANDROID" "$dots" && screenshot 4_menu_$lang &&
@@ -169,9 +190,7 @@ follow_hint() {
 
   timeout 60 adb wait-for-device
   for app in $PKG ${ANDROID//|/ }; do adb shell cmd locale set-app-locales $app --locales $lang; done
-  adb shell cmd notification disallow_listener $PKG/$PKG.NotificationWatcher
-  adb shell appops set $PKG ACCESS_RESTRICTED_SETTINGS deny # as after an install from a file
-  if walk; then
+  if walk || walk; then # a tap can be lost while a screen is still loading
     echo "::notice title=emulator::the hint for an APK installed from a file works ($lang): refused -> App info -> Allow restricted settings -> access is on"
   else
     seen=$(adb shell cat /sdcard/ui.xml | grep -oE '(text|content-desc)="[^"]+"' | cut -d'"' -f2 | tr '\n' '|' | cut -c1-400)

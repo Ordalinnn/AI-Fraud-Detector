@@ -2,6 +2,7 @@
 <resources>
     <string name="subtitle">Checks incoming messages for fraud right on your phone.</string>
     <string name="status_on">✅ Protection is on</string>
+    <string name="hidden_messages">Android may hide some messages from apps, mostly ones with a numeric code. If a message looks suspicious but there was no warning, paste it into the check field below.</string>
     <string name="status_off">❌ Notification access needed</string>
     <string name="btn_grant_access">Allow notification access</string>
     <string name="restricted_hint">Does the phone say “Restricted setting” or “App was denied access”? That is how Android protects you from apps installed outside the store. Open the app info, tap ⋮ at the top right, then “Allow restricted settings”, and turn the access on again.\n\n⚠️ Never do this because a stranger asks you to: that is how scammers get into a phone.</string>

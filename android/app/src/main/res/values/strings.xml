@@ -3,6 +3,7 @@
     <string name="app_name">AI Fraud Detector</string>
     <string name="subtitle">Проверяет входящие сообщения на мошенничество прямо на телефоне.</string>
     <string name="status_on">✅ Защита включена</string>
+    <string name="hidden_messages">Некоторые сообщения Android может скрыть от приложений, чаще всего те, где есть код из цифр. Если сообщение подозрительное, а предупреждения не было, вставьте его в поле проверки ниже.</string>
     <string name="status_off">❌ Нужен доступ к уведомлениям</string>
     <string name="btn_grant_access">Разрешить доступ к уведомлениям</string>
     <!-- Quoted names: Android's own, from its Settings app (Android 13–15). -->
