@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 import base64
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.metrics import (
@@ -63,7 +64,7 @@ from fraud_logic import (
     domain_flags, extract_features, risk_level, risk_percent, highlight_text,
     sanitize_for_csv,
 )
-from translations import LANG_OPTIONS, OLD_LANG_MAP, DEFAULT_LANG, get_translations
+from translations import LANG_OPTIONS, LANG_LABELS, OLD_LANG_MAP, DEFAULT_LANG, get_translations
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("ai_fraud_detector")
@@ -184,7 +185,7 @@ st.iframe("""
         topDoc.head.appendChild(meta);
     }
 
-    setMeta('meta[name="theme-color"]', { name: 'theme-color', content: '#1e3a8a' });
+    setMeta('meta[name="theme-color"]', { name: 'theme-color', content: '#F6F4EF' });
 
     // Link-preview metadata (Slack/WhatsApp/Twitter/iMessage unfurls, search
     // snippets) so the very first impression of this site - the shared-link
@@ -465,6 +466,10 @@ def apply_lang_change():
     # before "lang_selector" is re-initialized in the fresh session state —
     # fall back to the current language instead of crashing.
     st.session_state.lang = st.session_state.get("lang_selector", st.session_state.lang)
+    # Re-assign the mode so the browser gets it again under the new
+    # language's label (otherwise the switch keeps showing the old wording).
+    if "mode_select" in st.session_state:
+        st.session_state["mode_select"] = st.session_state["mode_select"]
 
 lang = st.session_state.lang
 T = get_translations(lang)
@@ -2572,6 +2577,74 @@ def risk_style(prob, threshold=0.5):
     level_key, css_class, emoji = risk_level(prob, threshold)
     return T[level_key], css_class, emoji
 
+
+# What people see for each fraud_logic.risk_level() level - the ONE source
+# of truth for the verdict word, sentence, short history/batch word and icon,
+# so "mid" can never read as "safe" anywhere.
+# level -> (big word key, plain sentence key, short word key, icon)
+VERDICT_BY_LEVEL = {
+    "low": ("verdict_safe", "verdict_say_safe", "short_safe", "shield-check"),
+    "mid": ("verdict_caution", "verdict_say_caution", "short_caution", "alert"),
+    "high": ("verdict_danger", "verdict_say_danger", "short_danger", "shield-alert"),
+    "critical": ("verdict_danger", "verdict_say_danger", "short_danger", "siren"),
+}
+
+
+# The verdict in plain English for logs and exports ("model said caution"),
+# so a mid card is never logged or exported as "safe".
+VERDICT_SAID = {"low": "safe", "mid": "caution", "high": "fraud", "critical": "fraud"}
+# Highlight categories (fraud_logic.highlight_text classes "hl-<name>"), legend order.
+HL_CATEGORIES = ("urgent", "secret", "money", "threat", "reward", "pressure", "identity", "link")
+
+
+def verdict_level(prob, threshold=0.5):
+    """'low' / 'mid' / 'high' / 'critical' straight from fraud_logic.risk_level()."""
+    return risk_level(prob, threshold)[0]
+
+
+def risk_score_100(prob):
+    """The risk as a whole number "out of 100" for people (never 100: no
+    model is certain). Every percentage on the page is a whole number;
+    fraud_logic.risk_percent() keeps the 1-decimal form for the browser
+    extension only."""
+    return int(min(99, round(prob * 100)))
+
+
+_BANK_RE = re.compile(r"банк|bank|карт|card|kaspi|каспи|halyk|халык|cvv|счёт|счет|шот", re.IGNORECASE)
+_RELATIVE_RE = re.compile(
+    r"\b(мам|пап|сынок|доч|брат|сестр|бабул|бабуш|дедул|дедуш|родств|внук|внуч|әже|әпке|туыс|"
+    r"mum\b|mom\b|dad\b|son\b|daughter|grandm|grandp|relative)", re.IGNORECASE)
+
+
+def advice_actions(level, features, text):
+    """Pure helper (never changes the score): the 2-4 "what to do now"
+    translation keys for a result, picked from the risk level and the
+    features that were actually detected."""
+    if level == "low":
+        return ["act_safe_doubt", "act_safe_never"]
+    acts = []
+    if features.get("has_link"):
+        acts.append("act_link")
+    if features.get("verification_count") or features.get("secret_count") or features.get("identity_count"):
+        acts.append("act_code")
+    if _BANK_RE.search(text or ""):
+        acts.append("act_bank")
+    if _RELATIVE_RE.search(text or ""):
+        acts.append("act_relative")
+    if features.get("money_count") or features.get("loan_count"):
+        acts.append("act_money")
+    if features.get("reward_count"):
+        acts.append("act_reward")
+    if features.get("urgent_count") or features.get("pressure_count") or features.get("threat_count"):
+        acts.append("act_pause")
+    fallback = ["act_block", "act_verify"] if level in ("high", "critical") else ["act_verify", "act_pause"]
+    for key in fallback:
+        if len(acts) >= 2:
+            break
+        if key not in acts:
+            acts.append(key)
+    return acts[:4]
+
 # Lucide icon paths (MIT) used instead of emoji for structural icons, so
 # they render identically on every OS and inherit the surrounding colour.
 ICON_PATHS = {
@@ -2610,15 +2683,12 @@ def icon(name, cls=""):
             f'{ICON_PATHS[name]}</svg>')
 
 
-def section_title(icon_name, text, tone="blue", el_id=None):
+def section_title(icon_name, text, tone=None, el_id=None):
+    """Section heading (level 2 for screen readers) with a decorative icon.
+    `tone` is accepted for old call sites and ignored: one neutral icon tile."""
     id_attr = f' id="{el_id}"' if el_id else ""
-    return (f'<div class="section-title"{id_attr}><span class="sec-ico tone-{tone}">{icon(icon_name)}</span>'
-            f'<span>{text}</span></div>')
-
-
-def metric_card(icon_name, tone, label, value):
-    return (f'<div class="metric-card tone-{tone}"><div class="metric-icon tone-{tone}">{icon(icon_name)}</div>'
-            f'<div class="metric-label">{label}</div><div class="metric-value">{value}</div></div>')
+    return (f'<div class="section-title" role="heading" aria-level="2"{id_attr}>'
+            f'<span class="sec-ico">{icon(icon_name)}</span><span>{text}</span></div>')
 
 
 def render_risk_meter(prob, threshold, title, score_label="", threshold_label="", aria_label=""):
@@ -2627,18 +2697,19 @@ def render_risk_meter(prob, threshold, title, score_label="", threshold_label=""
     line marking the decision threshold."""
     pct = max(0.0, min(1.0, prob)) * 100
     threshold_pct = max(0.0, min(1.0, threshold)) * 100
-    aria = html.escape(aria_label.format(score=risk_percent(prob), threshold=f"{threshold_pct:.0f}"), quote=True)
+    score = risk_score_100(prob)  # whole number, the same one the verdict shows
+    aria = html.escape(aria_label.format(score=score, threshold=f"{threshold_pct:.0f}"), quote=True)
     return f"""
     <div class="meter-wrap" role="img" aria-label="{aria}">
         <div class="meter-title">{title}</div>
         <div class="meter-track" aria-hidden="true">
-            <div class="meter-value-label" style="left:{pct:.1f}%;">{risk_percent(prob)}%</div>
+            <div class="meter-value-label" style="left:{pct:.1f}%;">{score}%</div>
             <div class="meter-pointer" style="left:{pct:.1f}%;"></div>
             <div class="meter-threshold-line" style="left:{threshold_pct:.1f}%;"></div>
         </div>
         <div class="meter-scale" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
         <div class="meter-legend" aria-hidden="true">
-            <span><i class="meter-key-score"></i>{score_label}: <b>{risk_percent(prob)}%</b></span>
+            <span><i class="meter-key-score"></i>{score_label}: <b>{score}%</b></span>
             <span><i class="meter-key-threshold"></i>{threshold_label}: <b>{threshold_pct:.0f}%</b></span>
         </div>
     </div>
@@ -2719,8 +2790,447 @@ def train_models(feature_schema, n_examples):
     return model, metrics, eval_report
 
 
+# =========================
+# UI STYLE - injected BEFORE the models train, so the cold-start loading
+# card below is already styled. "Calm guardian" design system, see
+# design-system/ai-fraud-detector/MASTER.md. Plain (non-f) string.
+# =========================
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap');
+/* Design system: "Calm guardian" - warm paper, one indigo accent, risk hues
+   reserved for verdicts (always icon + word + colour). See
+   design-system/ai-fraud-detector/MASTER.md. Light only, matching
+   .streamlit/config.toml. Golos Text covers Kazakh + Russian Cyrillic.
+   Injected BEFORE the models train, so the cold-start loading card is styled. */
+
+:root {
+    --bg: #F6F4EF;
+    --surface: #FFFFFF;
+    --subtle: #EFECE5;
+    --border: #E2DED5;
+    --border-strong: #8F8B82;   /* 3.4:1 on surface - input/control outlines */
+    --ink: #17171A;
+    --ink-2: #45454D;
+    --muted: #6B6B73;           /* 4.8:1 on bg, 5.3:1 on surface; on --subtle use --ink-2 */
+    --accent: #4338CA;          /* primary button, focus, links, selected states only */
+    --accent-hover: #3730A3;
+    --accent-soft: #EEF0FF;
+    --safe: #15803D;     --safe-bg: #ECFDF3;     --safe-line: #BBE5CB;
+    --caution: #B45309;  --caution-bg: #FFF7E6;  --caution-line: #F3D9A4;
+    --danger: #B91C1C;   --danger-bg: #FEF2F2;   --danger-line: #F5C2C2;
+    --critical: #7F1D1D; --critical-bg: #FEE2E2; --critical-line: #EFA9A9;
+    --font: "Golos Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    --radius-sm: 12px;
+    --radius-md: 16px;
+    --radius-lg: 24px;
+    --shadow-sm: 0 1px 2px rgba(23,23,26,.05);
+    --shadow-md: 0 1px 2px rgba(23,23,26,.04), 0 8px 24px rgba(23,23,26,.06);
+    --ease: cubic-bezier(.2,.8,.2,1);
+}
+
+/* ---------- Base & type ---------- */
+html, body, .stApp, button, input, textarea, select { font-family: var(--font) !important; }
+.stApp { background: var(--bg); color: var(--ink); line-height: 1.55; }
+[data-testid="stHeader"] { background: rgba(246,244,239,.9); }
+/* One calm reading column (~760px of content) - input, verdict, advice. */
+.block-container { padding-top: 1.5rem; padding-bottom: 4rem; max-width: 820px; }
+[data-testid="stMain"] h1, [data-testid="stMain"] h2, [data-testid="stMain"] h3,
+[data-testid="stMain"] h4, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {
+    color: var(--ink) !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.01em;
+}
+[data-testid="stMain"] a { color: var(--accent); text-underline-offset: 3px; }
+[data-testid="stMain"] a:hover { color: var(--accent-hover); }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--muted) !important; font-size: 15px; }
+[data-testid="stMetricValue"], [data-testid="stDataFrame"], .verdict-risk,
+.hero-stat-val, .sb-metric-row b, .meter-scale, .meter-value-label { font-variant-numeric: tabular-nums; }
+
+/* Visible keyboard focus everywhere (WCAG 2.4.7) - accent ring */
+a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"]:focus-visible,
+[role="button"]:focus-visible, [role="checkbox"]:focus-visible, [role="switch"]:focus-visible,
+[role="slider"]:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible,
+[tabindex]:focus-visible {
+    outline: 3px solid var(--accent) !important;
+    outline-offset: 2px !important;
+}
+
+/* ---------- Icons ---------- */
+.ico { width: 20px; height: 20px; flex-shrink: 0; display: block; }
+.sec-ico, .feat-ico, .hero-stat-ico {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    background: var(--subtle); color: var(--ink-2); border-radius: 10px;
+}
+
+/* ---------- Loading card (cold start) ---------- */
+.boot-card {
+    max-width: 560px; margin: 12vh auto 0; display: flex; gap: 18px; align-items: center;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: 28px 30px; box-shadow: var(--shadow-md);
+}
+.boot-mark { width: 52px; height: 52px; border-radius: 16px; background: var(--subtle); color: var(--ink);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.boot-mark .ico { width: 28px; height: 28px; }
+.boot-body { flex: 1; min-width: 0; }
+.boot-title { font-size: 20px; font-weight: 700; color: var(--ink); line-height: 1.3; }
+.boot-note { font-size: 16px; color: var(--muted); margin-top: 2px; }
+.boot-bar { position: relative; margin-top: 14px; height: 4px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
+.boot-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 35%; border-radius: inherit;
+    background: var(--accent); animation: boot-slide 1.6s var(--ease) infinite; }
+@keyframes boot-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+
+/* ---------- No sidebar (nothing is rendered there) and no floating toggle ---------- */
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapseButton"] { display: none !important; }
+
+/* ---------- Helper frames (PWA head, a11y fixes, scroll/focus): 1px st.iframe
+   elements. Taken out of the flow entirely - no gap, no stray mark. ---------- */
+[data-testid="stElementContainer"]:has(> [data-testid="stIFrame"]) {
+    position: absolute !important; width: 0 !important; min-width: 0 !important; height: 0 !important;
+    flex: 0 0 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important;
+    border: 0 !important;
+}
+[data-testid="stIFrame"] { border: 0 !important; }
+
+/* ---------- Accuracy bars (For specialists) ---------- */
+.sb-metric { padding: 6px 0 8px; }
+.sb-metric-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 14px; }
+.sb-metric-row span { color: var(--ink-2); }
+.sb-metric-row b { color: var(--ink); font-weight: 600; }
+.sb-bar { height: 6px; border-radius: 999px; background: var(--subtle); margin-top: 6px; overflow: hidden; }
+.sb-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ink-2); }
+.sb-metric-final .sb-metric-row span, .sb-metric-final .sb-metric-row b { color: var(--ink); font-weight: 700; }
+.sb-metric-final .sb-bar i { background: var(--ink); }
+
+/* ---------- Header (compact) ---------- */
+.app-header { display: flex; align-items: center; gap: 12px; }
+.app-logo { width: 44px; height: 44px; border-radius: 12px; display: block; flex-shrink: 0; }
+.app-logo-ico { display: flex; align-items: center; justify-content: center; background: var(--subtle); color: var(--ink); }
+.app-name { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); line-height: 1.2; }
+.app-promise { margin: 6px 0 18px; font-size: 24px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em;
+    color: var(--ink); max-width: 30ch; }
+/* Language switch: three text pills (Қаз / Рус / Eng), right-aligned on wide screens */
+.st-key-lang_selector div[role="radiogroup"] { gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.st-key-lang_selector div[role="radiogroup"] label {
+    min-height: 44px; min-width: 56px; margin: 0; padding: 8px 14px; cursor: pointer; justify-content: center;
+    border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface);
+    transition: background-color .15s var(--ease), border-color .15s var(--ease);
+}
+.st-key-lang_selector div[role="radiogroup"] label > div:first-child { display: none; } /* hide the radio dot */
+.st-key-lang_selector div[role="radiogroup"] label:hover { background: var(--bg); }
+.st-key-lang_selector div[role="radiogroup"] label:has(input:checked) {
+    background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+}
+.st-key-lang_selector div[role="radiogroup"] label:has(input:checked) p { color: var(--accent) !important; font-weight: 600; }
+.st-key-lang_selector div[role="radiogroup"] label:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- About the project (collapsed, for the jury) ---------- */
+.about-lead { font-size: 17px; color: var(--ink-2); margin: 0 0 4px; }
+.badge {
+    display: inline-flex; align-items: center; gap: 6px; margin: 10px 8px 0 0; padding: 6px 12px;
+    border-radius: 999px; background: var(--subtle); color: var(--ink-2); font-size: 14px; font-weight: 500;
+}
+.badge .ico { width: 16px; height: 16px; }
+.hero-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 18px 20px; margin-top: 18px; }
+.hero-panel-title { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.hero-panel-value { font-size: 22px; font-weight: 700; color: var(--ink); margin-top: 4px; }
+.hero-panel-small { font-size: 15px; color: var(--ink-2); margin-top: 4px; }
+.hero-models { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.hero-models span { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 8px;
+    background: var(--surface); border: 1px solid var(--border); color: var(--ink-2); }
+.hero-models .hero-models-final { border-color: var(--ink-2); color: var(--ink); }
+.hero-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+    margin: 20px 0 8px; padding-top: 18px; border-top: 1px solid var(--border); }
+.hero-stat { display: flex; align-items: center; gap: 12px; }
+.hero-stat-ico { width: 40px; height: 40px; }
+.hero-stat-val { font-size: 22px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.hero-stat-label { font-size: 14px; color: var(--muted); }
+
+/* ---------- Cards & sections ---------- */
+[class*="st-key-card_"] {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: 24px 26px; box-shadow: var(--shadow-sm);
+}
+.section-title { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px;
+    font-size: 20px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; line-height: 1.3; }
+.sec-ico { width: 36px; height: 36px; }
+.section-subtitle { color: var(--muted); font-size: 16px; margin: 0 0 14px; }
+.feat-grid { display: grid; gap: 2px; }
+.feat { display: flex; align-items: center; gap: 12px; padding: 7px 4px; font-size: 15px; color: var(--ink-2); }
+.feat-ico { width: 32px; height: 32px; border-radius: 9px; }
+.feat-ico .ico { width: 17px; height: 17px; }
+.howto-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 6px 0 20px;
+    counter-reset: howto; }
+.howto-step { counter-increment: howto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md);
+    padding: 16px; font-size: 16px; color: var(--ink); line-height: 1.5; }
+.howto-step::before { content: counter(howto); display: flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; margin-bottom: 8px; border-radius: 999px; background: var(--ink); color: #FFFFFF;
+    font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+.legend-title { font-size: 14px; font-weight: 600; color: var(--ink-2); margin: 12px 0 8px; }
+.legend-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.legend-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
+    font-size: 14px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--ink); }
+.legend-low      { background: var(--safe-bg);     color: var(--safe);     border-color: var(--safe-line); }
+.legend-mid      { background: var(--caution-bg);  color: var(--caution);  border-color: var(--caution-line); }
+.legend-high     { background: var(--danger-bg);   color: var(--danger);   border-color: var(--danger-line); }
+.legend-critical { background: var(--critical-bg); color: var(--critical); border-color: var(--critical-line); }
+.empty-result { display: flex; align-items: center; gap: 14px; margin-top: 20px; padding: 20px 22px;
+    border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--ink-2); font-size: 16px; }
+.empty-result .sec-ico { background: var(--surface); border: 1px solid var(--border); }
+
+/* ---------- Input extras ---------- */
+.examples-title { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 14px 0 6px; }
+.st-key-card_input [class*="st-key-example_"] button { border-radius: 999px !important; font-weight: 500; }
+
+/* ---------- Result: verdict, what to do, why ---------- */
+
+.risk-low, .risk-mid, .risk-high, .risk-critical {
+    display: flex; align-items: center; gap: 18px; margin: 16px 0;
+    padding: 22px 24px; border: 1px solid; border-radius: var(--radius-lg);
+}
+.risk-low      { background: var(--safe-bg);     color: var(--safe);     border-color: var(--safe-line); }
+.risk-mid      { background: var(--caution-bg);  color: var(--caution);  border-color: var(--caution-line); }
+.risk-high     { background: var(--danger-bg);   color: var(--danger);   border-color: var(--danger-line); }
+.risk-critical { background: var(--critical-bg); color: var(--critical); border-color: var(--critical-line); }
+.verdict-ico { width: 52px; height: 52px; border-radius: 16px; background: currentColor; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; }
+.verdict-ico .ico { width: 28px; height: 28px; color: #FFFFFF; }
+.verdict-body { flex: 1; min-width: 0; }
+.verdict-label { font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: 0.01em; }
+.verdict-say { font-size: 19px; font-weight: 600; color: var(--ink); margin-top: 4px; line-height: 1.4; }
+.verdict-risk { font-size: 16px; color: var(--ink-2); margin-top: 6px; }
+.verdict { scroll-margin-top: 72px; }
+.verdict:focus { outline: none; }
+.verdict:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+.todo-list { counter-reset: todo; list-style: none; margin: 4px 0 18px; padding: 0; display: grid; gap: 10px; }
+.todo-list li { counter-increment: todo; position: relative; padding: 14px 16px 14px 58px; font-size: 17px; line-height: 1.5;
+    color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.todo-list li::before { content: counter(todo); position: absolute; left: 16px; top: 12px; width: 30px; height: 30px;
+    border-radius: 999px; background: var(--ink); color: #FFFFFF; font-weight: 700; font-size: 15px;
+    display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.why-list { margin: 4px 0 12px; padding-left: 1.3em; font-size: 17px; color: var(--ink); }
+.why-list li { margin: 4px 0; }
+.why-none { font-size: 17px; color: var(--ink-2); margin: 4px 0 12px; }
+.legend-row-hl { margin-top: 10px; }
+.legend-row-hl .legend-chip { font-size: 13px; padding: 3px 10px; }
+
+.feature-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 8px 8px 0; padding: 7px 12px;
+    border-radius: 10px; background: var(--surface); border: 1px solid var(--border); color: var(--ink); font-size: 15px; }
+/* Learned words: the "+" / "−" sign carries the meaning, colour only repeats it */
+.chip-sign { font-weight: 700; min-width: 1ch; text-align: center; }
+.chip-fraud { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
+.chip-safe  { background: var(--safe-bg);   border-color: var(--safe-line);   color: var(--safe); }
+.domain-box { margin-bottom: 10px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface);
+    border: 1px solid var(--border); color: var(--ink); overflow-wrap: anywhere; }
+.domain-name { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+.domain-name .ico { width: 18px; height: 18px; color: var(--ink-2); }
+/* Domain warnings: a short list, icon + words, no pipes */
+.domain-flags { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.domain-flags li { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 15px; color: var(--muted); line-height: 1.4; }
+.domain-flags .ico { width: 16px; height: 16px; color: var(--ink-2); }
+
+.meter-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; }
+.meter-title { font-size: 15px; font-weight: 600; color: var(--ink); margin-bottom: 34px; }
+.meter-track { position: relative; height: 12px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--safe) 0%, #CA8A04 45%, var(--danger) 75%, var(--critical) 100%); }
+.meter-pointer { position: absolute; top: -6px; width: 6px; height: 24px; transform: translateX(-3px);
+    background: var(--ink); border-radius: 3px; box-shadow: 0 0 0 2px var(--surface); }
+.meter-threshold-line { position: absolute; top: -8px; height: 28px; border-left: 2px dashed var(--ink-2); }
+.meter-value-label { position: absolute; top: -34px; transform: translateX(-50%); white-space: nowrap;
+    font-size: 13px; font-weight: 700; color: #FFFFFF; background: var(--ink); padding: 2px 8px; border-radius: 7px; }
+.meter-scale { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.meter-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 14px; color: var(--ink-2); }
+.meter-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.meter-legend b { font-weight: 700; }
+.meter-key-score { width: 5px; height: 14px; border-radius: 2px; background: var(--ink); }
+.meter-key-threshold { width: 0; height: 14px; border-left: 2px dashed var(--ink-2); }
+
+.highlight-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+    padding: 16px 18px; line-height: 1.9; color: var(--ink); font-size: 17px; overflow-wrap: anywhere; }
+.hl-urgent, .hl-secret, .hl-money, .hl-threat, .hl-reward, .hl-pressure, .hl-identity, .hl-link {
+    padding: 1px 5px; border-radius: 5px; font-weight: 600; border-bottom: 2px solid currentColor;
+    box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+/* Category marks + their legend chips: soft neutral tints (risk red/amber/green
+   stay reserved for verdicts); the legend words carry the meaning. 7.7-8.6:1 */
+.hl-urgent   { background: #E6EEF2; color: #24485A; }
+.hl-secret   { background: #ECE8F4; color: #47396B; }
+.hl-money    { background: #E4ECF6; color: #23446B; }
+.hl-threat   { background: #F1E7EE; color: #5E2F55; }
+.hl-reward   { background: #EEEAE4; color: #4C4337; }
+.hl-pressure { background: #E3EFEC; color: #22504C; }
+.hl-identity { background: #EAEAF0; color: #3E3F57; }
+.hl-link     { background: #E9E8F7; color: #3730A3; text-decoration: underline; }
+.legend-chip[class*="hl-"] { border-color: transparent; border-bottom: 2px solid currentColor; }
+
+/* ---------- Native widgets ---------- */
+.stButton > button, [data-testid="stDownloadButton"] button, [data-testid="stLinkButton"] a,
+[data-testid="stFormSubmitButton"] button {
+    min-height: 44px; border-radius: var(--radius-sm) !important; font-weight: 600;
+    transition: background-color .15s var(--ease), border-color .15s var(--ease);
+}
+[data-testid="stBaseButton-secondary"], [data-testid="stDownloadButton"] button {
+    background: var(--surface) !important; border: 1px solid var(--border-strong) !important; color: var(--ink) !important;
+}
+[data-testid="stBaseButton-secondary"]:hover, [data-testid="stDownloadButton"] button:hover {
+    background: var(--bg) !important; border-color: var(--ink-2) !important;
+}
+[data-testid="stFormSubmitButton"] button {
+    min-height: 52px; background: var(--accent) !important; border: 0 !important; color: #FFFFFF !important;
+    box-shadow: var(--shadow-sm);
+}
+[data-testid="stFormSubmitButton"] button p { color: #FFFFFF !important; font-size: 17px; font-weight: 600 !important; }
+[data-testid="stFormSubmitButton"] button:hover { background: var(--accent-hover) !important; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+
+textarea, [data-baseweb="input"] input { font-size: 17px !important; line-height: 1.55 !important; color: var(--ink) !important; }
+[data-baseweb="textarea"], [data-baseweb="input"] {
+    border-color: var(--border-strong) !important; border-radius: var(--radius-md) !important; background: var(--surface) !important;
+}
+[data-baseweb="textarea"]:focus-within, [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {
+    border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent) !important;
+}
+/* Mode switch (selectbox): 48px tall, 17px text (>=16px: no iOS zoom) */
+[data-baseweb="select"] > div {
+    min-height: 48px; border-color: var(--border-strong) !important; border-radius: var(--radius-sm) !important;
+    background: var(--surface) !important;
+}
+[data-baseweb="select"] div, [data-baseweb="select"] input { font-size: 17px !important; }
+[role="listbox"] li { min-height: 44px; display: flex; align-items: center; font-size: 17px; }
+textarea { background: var(--surface) !important; }
+[data-testid="stForm"] { border: 0 !important; padding: 0 !important; background: transparent; }
+[data-testid="stFileUploaderDropzone"] {
+    border: 1.5px dashed var(--border-strong) !important; border-radius: var(--radius-md) !important; background: var(--bg) !important;
+}
+[data-testid="stAlert"] { border-radius: var(--radius-md); }
+[data-testid="stTabs"] [role="tablist"] { gap: 4px; }
+[data-testid="stTabs"] button[role="tab"] { min-height: 44px; padding: 0 14px; }
+[data-testid="stTabs"] button[role="tab"] p { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+[data-testid="stTabs"] button[aria-selected="true"] p { color: var(--accent) !important; }
+[data-baseweb="tab-highlight"] { background-color: var(--accent) !important; height: 3px !important; }
+[data-testid="stExpander"] details, [data-testid="stExpander"] > div {
+    border: 1px solid var(--border) !important; border-radius: var(--radius-md) !important; background: var(--surface);
+}
+[data-testid="stExpander"] > details > summary { min-height: 52px; font-weight: 600; border-radius: var(--radius-md);
+    display: flex; align-items: center; gap: 10px; list-style: none; }
+[data-testid="stExpander"] > details > summary::-webkit-details-marker { display: none; }
+[data-testid="stExpander"] > details > summary > span { flex: 1 1 auto; min-width: 0; }
+/* Every expander: icon slot on the left (icon=), chevron on the right, turning when open */
+[data-testid="stExpander"] > details > summary::after {
+    content: ""; flex: 0 0 20px; width: 20px; height: 20px; margin-right: 4px; background-color: var(--ink-2);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 20px no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 20px no-repeat;
+    transition: transform .15s var(--ease);
+}
+[data-testid="stExpander"] > details[open] > summary::after { transform: rotate(180deg); }
+[data-testid="stExpanderIcon"] { color: var(--ink-2); }
+[data-testid="stExpander"] > details > summary:hover { background: var(--bg); }
+[data-testid="stDataFrame"] { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+/* Tap targets >= 44px for the controls Streamlit draws smaller */
+[data-testid="stFileUploaderDropzone"] button, [data-testid="stAudioInput"] button,
+[data-testid="stMainMenu"] button {
+    min-width: 44px; min-height: 44px;
+}
+/* Help "?" beside a label: 24px target (WCAG 2.5.8) without stretching the label row */
+[data-testid="stTooltipIcon"] button { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
+/* Markdown headings' 17px "link to heading" anchors: tiny extra tab stops, no use here */
+[data-testid="stHeaderActionElements"] { display: none !important; }
+[data-testid="stSlider"] [role="slider"] { width: 24px !important; height: 24px !important; }
+/* ...and an invisible 44px hit area around both (no layout change; the thumb is already absolute) */
+[data-testid="stTooltipIcon"] button { position: relative; }
+[data-testid="stTooltipIcon"] button::after, [data-testid="stSlider"] [role="slider"]::after {
+    content: ""; position: absolute; inset: -10px;
+}
+[data-testid="stExpander"] h3 { font-size: 18px !important; margin: 18px 0 6px; padding: 0; }
+
+/* ---------- Result actions ---------- */
+/* "Was it right?" - one quiet row: the question and two small answers */
+.st-key-fb_row { margin-top: 18px; padding: 8px 8px 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-md);
+    background: var(--surface); flex-wrap: wrap; row-gap: 6px; }
+.st-key-fb_row .fb-q { font-size: 16px; color: var(--ink-2); font-weight: 500; margin-right: 6px; }
+.st-key-fb_row button { min-height: 44px; padding: 0 12px; font-weight: 500 !important; }
+.st-key-fb_answers { flex-wrap: nowrap; }
+/* Next steps: a pair, side by side when there is room, stacked on a phone */
+.st-key-next_row, .st-key-hist_actions { margin-top: 10px; flex-wrap: wrap; }
+.st-key-next_row > div, .st-key-hist_actions > div { flex: 1 1 200px !important; min-width: 0; }
+
+/* ---------- My checks: compact list (fits 375px) ---------- */
+.hist-list { list-style: none; margin: 6px 0 12px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md);
+    background: var(--surface); overflow: hidden; width: 100% !important; box-sizing: border-box; }
+.hist-item { margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); }
+.hist-item:first-child { border-top: 0; }
+.hist-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.hist-verdict { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 16px; }
+.hist-verdict .ico { width: 18px; height: 18px; }
+.hist-verdict.lv-low { color: var(--safe); }
+.hist-verdict.lv-mid { color: var(--caution); }
+.hist-verdict.lv-high { color: var(--danger); }
+.hist-verdict.lv-critical { color: var(--critical); }
+.hist-score { font-size: 15px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hist-time { margin-left: auto; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hist-text { margin-top: 4px; font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
+
+/* ---------- Footer ---------- */
+.footer { margin-top: 48px; padding: 24px 0 8px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 14px; text-align: center; }
+.footer-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
+.footer-brand .ico { color: var(--ink-2); }
+.footer-disclaimer { margin: 6px auto 4px; max-width: 60ch; color: var(--muted); font-size: 14px; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+    .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .block-container { padding-left: 1rem; padding-right: 1rem; }
+}
+@media (max-width: 640px) {
+    .risk-low, .risk-mid, .risk-high, .risk-critical { padding: 18px; gap: 14px; align-items: flex-start; }
+    .verdict-ico { width: 44px; height: 44px; border-radius: 12px; }
+    .verdict-label { font-size: 26px; }
+    .verdict-say { font-size: 18px; }
+    .app-promise { font-size: 21px; }
+    .todo-list li { padding-left: 54px; }
+    .st-key-lang_selector div[role="radiogroup"] { justify-content: flex-start; }
+    [class*="st-key-card_"] { padding: 18px; border-radius: var(--radius-md); }
+    .boot-card { margin: 8vh 4px 0; padding: 22px 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important; scroll-behavior: auto !important;
+    }
+    .boot-bar i { animation: none !important; width: 100%; opacity: .35; }
+}
+</style>
+""", unsafe_allow_html=True)
+
+
 FEATURE_SCHEMA = tuple(sorted(extract_features("")[0].keys()))
+@st.cache_resource(show_spinner=False)
+def _boot_state():
+    """Process-wide note of which training set is already in the
+    train_models cache, so the loading card only appears on a real cold
+    start instead of flashing on every rerun."""
+    return {"trained_key": None}
+
+
+_train_key = (FEATURE_SCHEMA, len(training_data))
+_boot_slot = st.empty()
+if _boot_state()["trained_key"] != _train_key:
+    # Cold start: training takes up to ~20 s. Show a branded card instead of
+    # a blank page (the CSS above is already on the page).
+    _boot_slot.markdown(
+        f'<div class="boot-card" role="status" aria-live="polite">'
+        f'<span class="boot-mark">{icon("shield-check")}</span>'
+        f'<div class="boot-body"><div class="boot-title">{T["boot_title"]}</div>'
+        f'<div class="boot-note">{T["boot_note"]}</div>'
+        f'<div class="boot-bar" aria-hidden="true"><i></i></div></div></div>',
+        unsafe_allow_html=True,
+    )
 fraud_model, model_metrics, eval_report = train_models(FEATURE_SCHEMA, len(training_data))
+_boot_state()["trained_key"] = _train_key
+_boot_slot.empty()
 lr_model = fraud_model.base.models["lr"]
 rf_model = fraud_model.base.models["rf"]
 gb_model = fraud_model.base.models["gb"]
@@ -2740,1565 +3250,41 @@ def ensemble_predict(feats_list, texts):
     scores["raw"] = scores["average"]
     return scores
 
-# =========================
-# UI STYLE
-# =========================
-st.markdown("""
-<style>
-/* Design system: "Trust, rich" - navy/cobalt/teal brand with gradient depth,
-   colour-coded icon tiles and layered cards. See
-   design-system/ai-fraud-detector/MASTER.md. Light only, matching
-   .streamlit/config.toml's forced light theme. Montserrat (headings) and
-   IBM Plex Sans (body) both cover Kazakh + Russian Cyrillic. */
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
-
-:root {
-    /* Brand */
-    --clr-navy: #0b1220;
-    --clr-navy-2: #1e293b;
-    --clr-cobalt: #0369a1;      /* = primaryColor in .streamlit/config.toml */
-    --clr-cobalt-hover: #075985;
-    --clr-cyan: #0e7490;
-    --clr-teal: #0f766e;
-    --clr-teal-soft: #7dd3fc;
-    --clr-slate: #1e293b;
-    --grad-brand: linear-gradient(135deg, #0369a1 0%, #0284c7 55%, #0e7490 100%);
-    --grad-hero: linear-gradient(135deg, #0b1220 0%, #111c2e 45%, #1e293b 75%, #0c4a6e 100%);
-    /* Neutrals */
-    --clr-ink: #0f172a;
-    --clr-ink-2: #334155;
-    --clr-muted: #475569;       /* 7.5:1 on white */
-    --clr-bg: #f4f6f8;
-    --clr-surface: #ffffff;
-    --clr-subtle: #f8fafc;
-    --clr-border: #e2e6eb;
-    --clr-border-strong: #cbd5e1;
-    --clr-focus: #0284c7;
-    /* Scale */
-    --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
-    --radius-xl: 18px;
-    --shadow-sm: 0 1px 2px rgba(15,23,42,0.05), 0 2px 8px rgba(15,23,42,0.04);
-    --shadow-md: 0 2px 4px rgba(15,23,42,0.04), 0 10px 24px rgba(15,23,42,0.07);
-    --shadow-lg: 0 4px 8px rgba(15,23,42,0.05), 0 24px 48px rgba(15,23,42,0.12);
-    --shadow-brand: 0 6px 18px rgba(3,105,161,0.25);
-    /* Motion */
-    --ease-snap: cubic-bezier(.2,.8,.2,1);
-    --dur-fast: .2s;
-    --dur-med: .4s;
-    --font-head: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
-}
-
-html, body, [class*="css"], .stApp, button, input, textarea, select {
-    font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-}
-
-.stApp {
-    color: var(--clr-ink);
-    background:
-        radial-gradient(1100px 520px at 0% -8%, rgba(3,105,161,0.11), transparent 62%),
-        radial-gradient(900px 480px at 100% 0%, rgba(14,116,144,0.11), transparent 60%),
-        radial-gradient(800px 600px at 50% 110%, rgba(37,99,235,0.06), transparent 60%),
-        var(--clr-bg);
-    background-attachment: fixed;
-}
-
-@keyframes fade-slide-up {
-    from { opacity: 0; transform: translateY(8px); }
-    to   { opacity: 1; transform: translateY(0); }
-}
-@keyframes glow-drift {
-    0%, 100% { transform: translate(0, 0) scale(1); }
-    50%      { transform: translate(-30px, 18px) scale(1.06); }
-}
-@keyframes ring-pulse {
-    0%   { transform: scale(.85); opacity: .55; }
-    100% { transform: scale(1.35); opacity: 0; }
-}
-
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-    background: linear-gradient(180deg, #93a8d6, #7fb4c4);
-    border-radius: 999px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-}
-
-.block-container {
-    padding-top: 1.5rem;
-    padding-bottom: 3rem;
-    max-width: 1240px;
-}
-
-/* Visible keyboard focus everywhere (WCAG 2.4.7) */
-a:focus-visible, button:focus-visible, [role="tab"]:focus-visible,
-summary:focus-visible, input:focus-visible, [tabindex]:focus-visible {
-    outline: 2px solid var(--clr-focus) !important;
-    outline-offset: 2px !important;
-}
-
-/* Force readable text for native Streamlit widgets in the main area,
-   regardless of the visitor's OS/browser light-dark preference. */
-.main h1, .main h2, .main h3, .main h4, .main h5, .main h6,
-[data-testid="stMain"] h1, [data-testid="stMain"] h2, [data-testid="stMain"] h3,
-[data-testid="stMain"] h4, [data-testid="stMain"] h5, [data-testid="stMain"] h6 {
-    color: var(--clr-ink) !important;
-    font-family: var(--font-head) !important;
-    font-weight: 700 !important;
-    letter-spacing: -0.01em;
-}
-
-[data-testid="stMetricValue"],
-[data-testid="stMetricLabel"],
-[data-testid="stMetricDelta"] {
-    color: var(--clr-ink) !important;
-}
-[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
-
-.main [data-testid="stCaptionContainer"],
-[data-testid="stMain"] [data-testid="stCaptionContainer"] {
-    color: var(--clr-muted) !important;
-}
-
-.main [data-testid="stExpander"] summary,
-.main [data-testid="stExpander"] summary p,
-.main [data-testid="stExpander"] svg,
-[data-testid="stMain"] [data-testid="stExpander"] summary,
-[data-testid="stMain"] [data-testid="stExpander"] summary p,
-[data-testid="stMain"] [data-testid="stExpander"] svg {
-    color: var(--clr-ink) !important;
-    fill: var(--clr-ink) !important;
-}
-
-/* Without this, the rule above's higher specificity would win over the
-   sidebar's general light-text rule (see [data-testid="stSidebar"] p, etc.
-   below) and render the "Dev Stack" expander's dark-navy header text on the
-   sidebar's own dark-navy background - unreadable at ~1:1 contrast. */
-[data-testid="stSidebar"] [data-testid="stExpander"] summary,
-[data-testid="stSidebar"] [data-testid="stExpander"] summary p,
-[data-testid="stSidebar"] [data-testid="stExpander"] svg {
-    color: #e5e7eb !important;
-    fill: #e5e7eb !important;
-}
-
-[data-testid="stExpander"] [data-testid="stMarkdownContainer"] p {
-    color: var(--clr-slate) !important;
-}
-
-[data-testid="stTabs"] [data-baseweb="tab"] p {
-    color: var(--clr-ink-2) !important;
-}
-
-[data-testid="stDataFrame"] {
-    color: var(--clr-ink);
-    border: 1px solid var(--clr-border);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-    box-shadow: var(--shadow-sm);
-}
-
-.main [data-testid="stWidgetLabel"] p,
-[data-testid="stMain"] [data-testid="stWidgetLabel"] p,
-.main [data-testid="stFileUploaderDropzoneInstructions"] div,
-[data-testid="stMain"] [data-testid="stFileUploaderDropzoneInstructions"] div {
-    color: var(--clr-ink) !important;
-    font-weight: 600;
-}
-
-/* ---------- Icons & tones ---------- */
-.ico { width: 20px; height: 20px; flex-shrink: 0; display: block; }
-.tone-blue    { background: #e6f3fb; color: #0369a1; }
-.tone-teal    { background: #e6faf6; color: #0f766e; }
-.tone-cyan    { background: #e4f6fb; color: #0e7490; }
-.tone-amber   { background: #fff4dc; color: #b45309; }
-.tone-orange  { background: #ffeedd; color: #c2410c; }
-.tone-rose    { background: #ffe9ee; color: #be123c; }
-.tone-emerald { background: #e5f8ef; color: #047857; }
-.tone-indigo  { background: #ecefff; color: #3730a3; }
-.tone-sky     { background: #e6f3ff; color: #0369a1; }
-.tone-slate   { background: #eef2f7; color: #334155; }
-
-/* ---------- Sidebar ---------- */
-[data-testid="stSidebar"] {
-    background:
-        radial-gradient(420px 300px at 0% 0%, rgba(37,99,235,0.28), transparent 70%),
-        radial-gradient(380px 300px at 100% 100%, rgba(14,116,144,0.22), transparent 70%),
-        linear-gradient(180deg, #0a1430 0%, #0b1226 100%);
-    border-right: 1px solid rgba(255,255,255,0.06);
-}
-
-[data-testid="stSidebar"] h1,
-[data-testid="stSidebar"] h2,
-[data-testid="stSidebar"] h3,
-[data-testid="stSidebar"] p,
-[data-testid="stSidebar"] label,
-[data-testid="stSidebar"] .stMarkdown,
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-    color: #e5e7eb !important;
-}
-[data-testid="stSidebar"] h2 { font-family: var(--font-head) !important; font-size: 1.15rem !important; font-weight: 800 !important; }
-[data-testid="stSidebar"] h3 { font-family: var(--font-head) !important; font-size: 0.95rem !important; font-weight: 700 !important; letter-spacing: .01em; }
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #a9b6cc !important; }
-[data-testid="stSidebar"] hr { border-color: rgba(255,255,255,0.08) !important; }
-
-[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] > div {
-    background: #ffffff !important;
-    border-radius: var(--radius-sm) !important;
-    border: 1px solid rgba(255,255,255,0.22) !important;
-}
-
-[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] span,
-[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] input,
-[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] svg {
-    color: var(--clr-ink) !important;
-    fill: var(--clr-ink) !important;
-}
-
-[data-testid="stSidebar"] .stRadio label {
-    color: #e5e7eb !important;
-    font-weight: 600 !important;
-}
-
-[data-testid="stSidebar"] .stRadio div[role="radiogroup"] label {
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.12);
-    padding: 8px 12px;
-    min-height: 40px;
-    border-radius: var(--radius-sm);
-    margin: 0 6px 6px 0;
-    cursor: pointer;
-    transition: background var(--dur-fast) var(--ease-snap), border-color var(--dur-fast) var(--ease-snap);
-}
-
-[data-testid="stSidebar"] .stRadio div[role="radiogroup"] label:hover {
-    background: rgba(255,255,255,0.10);
-    border-color: rgba(255,255,255,0.24);
-}
-
-[data-testid="stSidebar"] .stRadio div[role="radiogroup"] label:has(input:checked) {
-    background: linear-gradient(135deg, rgba(37,99,235,0.55), rgba(14,116,144,0.55));
-    border-color: #7dd3fc;
-    box-shadow: 0 6px 18px rgba(37,99,235,0.30);
-}
-
-[data-testid="stSidebar"] .stSlider label,
-[data-testid="stSidebar"] .stSlider [data-testid="stTickBar"],
-[data-testid="stSidebar"] .stSlider div {
-    color: #e5e7eb !important;
-}
-
-.sb-metric { padding: 8px 0 10px; }
-.sb-metric-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.sb-metric-row span { color: #c3cddd; font-size: 13px; }
-.sb-metric-row b { color: #ffffff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.sb-bar { height: 6px; border-radius: 999px; background: rgba(255,255,255,0.10); margin-top: 6px; overflow: hidden; }
-.sb-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #60a5fa, #2dd4bf); }
-
-.sb-metric-final { margin-top: 4px; padding: 10px 10px 12px; border-radius: 10px; background: rgba(45,212,191,0.10); border: 1px solid rgba(45,212,191,0.28); }
-.sb-metric-final .sb-metric-row span { color: #ffffff; font-weight: 600; }
-.sb-metric-final .sb-bar i { background: linear-gradient(90deg, #2dd4bf, #a7f3d0); }
-
-/* ---------- Hero ---------- */
-.hero {
-    position: relative;
-    overflow: hidden;
-    isolation: isolate;
-    padding: 40px 40px 28px;
-    border-radius: var(--radius-xl);
-    background: var(--grad-hero);
-    color: #ffffff;
-    box-shadow: 0 24px 60px rgba(10,26,68,0.32);
-    margin-bottom: 22px;
-    animation: fade-slide-up var(--dur-med) var(--ease-snap) both;
-}
-/* static engineering grid */
-.hero::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background-image:
-        linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px);
-    background-size: 34px 34px;
-    -webkit-mask-image: radial-gradient(ellipse at 70% 40%, #000 30%, transparent 75%);
-            mask-image: radial-gradient(ellipse at 70% 40%, #000 30%, transparent 75%);
-}
-.hero-glow {
-    position: absolute;
-    z-index: -1;
-    width: 520px;
-    height: 520px;
-    right: -120px;
-    top: -200px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(45,212,191,0.38), transparent 65%);
-    animation: glow-drift 16s ease-in-out infinite;
-    pointer-events: none;
-}
-
-.hero-grid {
-    position: relative;
-    display: grid;
-    grid-template-columns: 1.55fr 1fr;
-    gap: 36px;
-    align-items: center;
-}
-
-.hero-kicker {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: rgba(255,255,255,0.10);
-    border: 1px solid rgba(255,255,255,0.22);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    margin-bottom: 12px;
-    backdrop-filter: blur(6px);
-}
-.hero-kicker::before {
-    content: "";
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #4ade80;
-    box-shadow: 0 0 0 3px rgba(74,222,128,0.25);
-}
-
-.hero-subtitle {
-    font-size: 17px;
-    line-height: 1.6;
-    color: #dce6f7;
-    max-width: 620px;
-    margin-top: 8px;
-}
-
-.badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 7px 12px;
-    border-radius: 999px;
-    background: rgba(255,255,255,0.09);
-    border: 1px solid rgba(255,255,255,0.18);
-    margin: 18px 8px 0 0;
-    font-size: 13px;
-    font-weight: 600;
-    color: #eef4ff;
-    backdrop-filter: blur(6px);
-}
-.badge .ico { width: 15px; height: 15px; color: var(--clr-teal-soft); }
-
-/* Right side: shield visual + readiness card */
-.hero-visual {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-}
-.hero-shield {
-    position: relative;
-    width: 116px;
-    height: 116px;
-    margin-bottom: -38px;
-    z-index: 2;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #3b82f6, #1e3a8a 70%);
-    border: 1px solid rgba(255,255,255,0.35);
-    box-shadow: 0 0 0 10px rgba(255,255,255,0.06), 0 0 50px rgba(45,212,191,0.45);
-}
-.hero-shield .ico { width: 54px; height: 54px; color: #ffffff; stroke-width: 1.6; }
-.hero-shield::before, .hero-shield::after {
-    content: "";
-    position: absolute;
-    inset: -14px;
-    border-radius: 50%;
-    border: 1px solid rgba(94,234,212,0.5);
-    animation: ring-pulse 3.2s ease-out infinite;
-}
-.hero-shield::after { animation-delay: 1.6s; }
-
-.hero-panel {
-    width: 100%;
-    background: linear-gradient(160deg, rgba(255,255,255,0.16), rgba(255,255,255,0.06));
-    border: 1px solid rgba(255,255,255,0.20);
-    border-radius: var(--radius-lg);
-    padding: 52px 22px 20px;
-    backdrop-filter: blur(14px);
-    text-align: center;
-    box-shadow: 0 18px 40px rgba(2,6,23,0.25);
-}
-
-.hero-panel-title {
-    font-size: 12px;
-    color: #bcd0ee;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    margin-bottom: 4px;
-}
-
-.hero-panel-value {
-    font-family: var(--font-head);
-    font-size: 30px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    background: linear-gradient(90deg, #ffffff 10%, #99f6e4 90%);
-    -webkit-background-clip: text;
-            background-clip: text;
-    color: transparent;
-}
-
-.hero-panel-small {
-    font-size: 14px;
-    color: #d3def0;
-    line-height: 1.55;
-    margin-top: 10px;
-}
-
-.hero-models {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 6px;
-    margin-top: 14px;
-}
-.hero-models span {
-    font-family: "IBM Plex Mono", ui-monospace, monospace;
-    font-size: 12px;
-    padding: 3px 8px;
-    border-radius: 6px;
-    background: rgba(2,6,23,0.28);
-    border: 1px solid rgba(255,255,255,0.14);
-    color: #c7f5ec;
-}
-
-.hero-models .hero-models-final { background: rgba(45,212,191,0.22); border-color: rgba(94,234,212,0.5); color: #ffffff; font-weight: 600; }
-
-.hero-stats {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
-    margin-top: 30px;
-    padding-top: 22px;
-    border-top: 1px solid rgba(255,255,255,0.12);
-}
-.hero-stat {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-.hero-stat-ico {
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
-    display: grid;
-    place-items: center;
-    background: rgba(255,255,255,0.10);
-    border: 1px solid rgba(255,255,255,0.16);
-    color: var(--clr-teal-soft);
-    flex-shrink: 0;
-}
-.hero-stat-val {
-    font-family: var(--font-head);
-    font-size: 22px;
-    font-weight: 800;
-    line-height: 1.1;
-    font-variant-numeric: tabular-nums;
-}
-.hero-stat-label {
-    font-size: 12px;
-    color: #bcd0ee;
-    font-weight: 500;
-    letter-spacing: 0.02em;
-}
-
-/* ---------- Cards & sections ----------
-   .glass-card = a single-markdown HTML card; .st-key-card_* = real Streamlit
-   containers (st.container(key="card_...")) so widgets sit INSIDE the card. */
-.glass-card,
-[class*="st-key-card_"] {
-    position: relative;
-    background: var(--clr-surface);
-    border: 1px solid var(--clr-border);
-    border-radius: var(--radius-lg);
-    padding: 24px;
-    box-shadow: var(--shadow-md);
-    margin-bottom: 20px;
-    overflow: hidden;
-    animation: fade-slide-up var(--dur-med) var(--ease-snap) both;
-}
-.glass-card::before,
-[class*="st-key-card_"]::before {
-    content: "";
-    position: absolute;
-    left: 0; right: 0; top: 0;
-    height: 4px;
-    background: var(--grad-brand);
-}
-.st-key-card_deep::before { background: linear-gradient(90deg, #0e7490, #2dd4bf); }
-
-.section-title {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-family: var(--font-head);
-    font-size: 20px;
-    font-weight: 700;
-    color: var(--clr-ink);
-    letter-spacing: -0.01em;
-    line-height: 1.3;
-    margin-bottom: 6px;
-}
-.sec-ico {
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-}
-
-.section-subtitle {
-    color: var(--clr-muted);
-    font-size: 15px;
-    line-height: 1.55;
-    margin-bottom: 14px;
-}
-
-/* Features panel (right column) */
-.feature-list .section-title { margin-bottom: 14px; }
-.feat-grid { display: grid; gap: 8px; }
-.feat {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 9px 10px;
-    border-radius: var(--radius-sm);
-    border: 1px solid transparent;
-    color: var(--clr-ink-2);
-    font-size: 14px;
-    font-weight: 500;
-    line-height: 1.4;
-    transition: background var(--dur-fast) var(--ease-snap), border-color var(--dur-fast) var(--ease-snap);
-}
-.feat:hover { background: var(--clr-subtle); border-color: var(--clr-border); }
-.feat-ico {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-}
-.feat-ico .ico { width: 17px; height: 17px; }
-
-.howto-steps {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 12px;
-    margin: 6px 0 20px;
-}
-
-.howto-step {
-    background: linear-gradient(180deg, #ffffff, #f7faff);
-    border: 1px solid var(--clr-border);
-    border-radius: var(--radius-md);
-    padding: 16px;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--clr-slate);
-    line-height: 1.5;
-    box-shadow: var(--shadow-sm);
-}
-
-.legend-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--clr-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    margin-bottom: 8px;
-}
-
-.legend-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.legend-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 13px;
-    border-radius: 999px;
-    font-size: 14px;
-    font-weight: 600;
-    border: 1px solid transparent;
-}
-.legend-chip::before {
-    content: "";
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: currentColor;
-    box-shadow: 0 0 0 3px rgba(255,255,255,0.9);
-}
-.legend-low      {background:#ecfdf3; color:#166534; border-color:#bbf7d0;}
-.legend-mid      {background:#fefce8; color:#854d0e; border-color:#fde68a;}
-.legend-high     {background:#fff7ed; color:#9a3412; border-color:#fed7aa;}
-.legend-critical {background:#fef2f2; color:#991b1b; border-color:#fecaca;}
-
-.disclaimer-box {
-    margin: 4px 0 22px;
-    padding: 13px 18px;
-    background: linear-gradient(90deg, #fff8e6, #fffbeb);
-    border: 1px solid #fde68a;
-    border-left: 4px solid #f59e0b;
-    border-radius: var(--radius-md);
-    color: #92400e;
-    font-size: 14px;
-    font-weight: 500;
-    line-height: 1.55;
-}
-
-/* ---------- Risk meter ---------- */
-.meter-wrap {
-    padding: 14px 16px 14px;
-    background: var(--clr-surface);
-    border: 1px solid var(--clr-border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-sm);
-}
-
-.meter-title {
-    font-family: var(--font-head);
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--clr-ink);
-    margin-bottom: 34px;
-}
-
-.meter-track {
-    position: relative;
-    height: 14px;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #16a34a 0%, #84cc16 22%, #eab308 42%, #f97316 66%, #dc2626 100%);
-    box-shadow: inset 0 1px 2px rgba(0,0,0,0.12);
-    overflow: visible;
-}
-
-.meter-pointer {
-    position: absolute;
-    top: -6px;
-    width: 6px;
-    height: 26px;
-    background: var(--clr-ink);
-    border-radius: 3px;
-    transform: translateX(-3px);
-    box-shadow: 0 0 0 2px #ffffff, 0 4px 10px rgba(15,23,42,0.3);
-}
-
-.meter-threshold-line {
-    position: absolute;
-    top: -9px;
-    height: 32px;
-    border-left: 2px dashed var(--clr-ink-2);
-}
-
-.meter-value-label {
-    position: absolute;
-    top: -36px;
-    transform: translateX(-50%);
-    font-weight: 700;
-    font-size: 13px;
-    color: #ffffff;
-    background: var(--clr-ink);
-    padding: 3px 9px;
-    border-radius: 7px;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-    box-shadow: 0 4px 10px rgba(15,23,42,0.25);
-}
-
-.meter-scale {
-    display: flex;
-    justify-content: space-between;
-    margin-top: 10px;
-    font-size: 12px;
-    color: var(--clr-muted);
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
-}
-
-.meter-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 18px;
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px dashed var(--clr-border);
-    font-size: 13px;
-    color: var(--clr-ink-2);
-}
-.meter-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.meter-legend b { font-weight: 700; font-variant-numeric: tabular-nums; }
-.meter-key-score { width: 5px; height: 14px; border-radius: 2px; background: var(--clr-ink); }
-.meter-key-threshold { width: 0; height: 14px; border-left: 2px dashed var(--clr-ink-2); }
-
-.empty-result {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin: 4px 0 20px;
-    padding: 18px 20px;
-    border: 1.5px dashed #b8c7e0;
-    border-radius: var(--radius-lg);
-    background: linear-gradient(135deg, rgba(234,241,255,0.8), rgba(230,250,246,0.8));
-    color: var(--clr-ink-2);
-    font-size: 15px;
-    line-height: 1.55;
-}
-.empty-result .sec-ico { background: #ffffff; color: var(--clr-cobalt); box-shadow: var(--shadow-sm); }
-
-/* ---------- Result metrics ---------- */
-.metric-card {
-    position: relative;
-    background: var(--clr-surface);
-    border-radius: var(--radius-lg);
-    padding: 18px;
-    box-shadow: var(--shadow-md);
-    border: 1px solid var(--clr-border);
-    height: 100%;
-    overflow: hidden;
-    transition: transform var(--dur-fast) var(--ease-snap), box-shadow var(--dur-fast) var(--ease-snap);
-    animation: fade-slide-up var(--dur-med) var(--ease-snap) both;
-}
-.metric-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
-.metric-card::after {
-    /* soft tinted corner glow, colour from the icon tone */
-    content: "";
-    position: absolute;
-    width: 120px;
-    height: 120px;
-    right: -40px;
-    top: -40px;
-    border-radius: 50%;
-    background: currentColor;
-    opacity: .06;
-    pointer-events: none;
-}
-
-[data-testid="column"]:nth-of-type(2) .metric-card { animation-delay: .05s; }
-[data-testid="column"]:nth-of-type(3) .metric-card { animation-delay: .10s; }
-[data-testid="column"]:nth-of-type(4) .metric-card { animation-delay: .15s; }
-
-.metric-icon {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 12px;
-}
-.metric-icon svg { width: 20px; height: 20px; }
-.metric-card[class*="tone-"] { background: var(--clr-surface); }
-
-.metric-label {
-    color: var(--clr-muted);
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-}
-
-.metric-value {
-    font-family: var(--font-head);
-    color: var(--clr-ink);
-    font-size: 30px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    margin-top: 2px;
-    font-variant-numeric: tabular-nums;
-}
-
-/* Verdict banner: icon + text label + score, never colour alone */
-.risk-low, .risk-mid, .risk-high, .risk-critical {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    border-radius: var(--radius-lg);
-    padding: 20px 24px;
-    margin: 20px 0;
-    border: 1px solid;
-    border-left-width: 6px;
-    box-shadow: var(--shadow-md);
-    animation: fade-slide-up var(--dur-med) var(--ease-snap) both;
-}
-.risk-low      {background:linear-gradient(120deg,#ecfdf3,#f7fef9); color:#166534; border-color:#bbf7d0; border-left-color:#16a34a;}
-.risk-mid      {background:linear-gradient(120deg,#fefce8,#fffef5); color:#854d0e; border-color:#fde68a; border-left-color:#ca8a04;}
-.risk-high     {background:linear-gradient(120deg,#fff3e6,#fffaf5); color:#9a3412; border-color:#fed7aa; border-left-color:#ea580c;}
-.risk-critical {background:linear-gradient(120deg,#ffecec,#fff8f8); color:#991b1b; border-color:#fecaca; border-left-color:#dc2626;}
-
-.verdict-ico {
-    width: 56px;
-    height: 56px;
-    border-radius: 16px;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    background: currentColor;
-}
-.verdict-ico .ico { width: 28px; height: 28px; color: #ffffff; }
-.risk-low .verdict-ico      { background: #16a34a; box-shadow: 0 8px 20px rgba(22,163,74,.30); }
-.risk-mid .verdict-ico      { background: #ca8a04; box-shadow: 0 8px 20px rgba(202,138,4,.30); }
-.risk-high .verdict-ico     { background: #ea580c; box-shadow: 0 8px 20px rgba(234,88,12,.30); }
-.risk-critical .verdict-ico { background: #dc2626; box-shadow: 0 8px 20px rgba(220,38,38,.32); }
-
-.verdict-body { flex: 1; min-width: 0; }
-.verdict-kicker {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    opacity: .85;
-}
-.verdict-label {
-    font-family: var(--font-head);
-    font-size: 26px;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    line-height: 1.2;
-}
-.verdict-score { text-align: right; }
-.verdict-score b {
-    display: block;
-    font-family: var(--font-head);
-    font-size: 34px;
-    font-weight: 800;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-}
-.verdict-score span { font-size: 12px; font-weight: 600; opacity: .85; }
-
-.feature-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 7px 13px;
-    border-radius: 999px;
-    background: linear-gradient(135deg, #effdfa, #e8f7ff);
-    /* #0f766e on #f0fdfa = ~5.25:1, passes WCAG AA for normal text */
-    color: var(--clr-teal);
-    font-size: 14px;
-    font-weight: 600;
-    margin: 4px;
-    border: 1px solid #a7f0e1;
-    box-shadow: 0 2px 6px rgba(15,118,110,0.08);
-}
-
-.domain-box {
-    padding: 14px 16px;
-    border-radius: var(--radius-md);
-    background: linear-gradient(135deg, #0b1226, #13203f);
-    color: #e2e8f0;
-    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 14px;
-    margin-bottom: 10px;
-    border: 1px solid #22304f;
-    box-shadow: var(--shadow-sm);
-    overflow-wrap: anywhere;
-}
-
-/* ---------- Controls ---------- */
-.stButton > button,
-[data-testid="stDownloadButton"] button,
-[data-testid="stFormSubmitButton"] button {
-    border-radius: var(--radius-sm) !important;
-    min-height: 46px;
-    padding: 0.7rem 1.15rem !important;
-    font-weight: 600 !important;
-    border: 0 !important;
-    background: var(--grad-brand) !important;
-    background-size: 160% 100% !important;
-    background-position: 0% 0% !important;
-    color: #ffffff !important;
-    box-shadow: var(--shadow-brand) !important;
-    cursor: pointer;
-    transition: background-position var(--dur-med) var(--ease-snap), box-shadow var(--dur-fast) var(--ease-snap), transform var(--dur-fast) var(--ease-snap) !important;
-}
-.stButton > button p,
-[data-testid="stDownloadButton"] button p,
-[data-testid="stFormSubmitButton"] button p { color: #ffffff !important; font-weight: 600 !important; }
-
-.stButton > button:hover,
-[data-testid="stDownloadButton"] button:hover,
-[data-testid="stFormSubmitButton"] button:hover {
-    background-position: 100% 0% !important;
-    box-shadow: 0 12px 28px rgba(3,105,161,0.36) !important;
-    transform: translateY(-1px);
-}
-
-.stButton > button:active,
-[data-testid="stDownloadButton"] button:active,
-[data-testid="stFormSubmitButton"] button:active {
-    transform: translateY(0) scale(.98);
-}
-
-.stButton > button:disabled,
-[data-testid="stDownloadButton"] button:disabled {
-    opacity: .5;
-    cursor: not-allowed;
-    transform: none;
-}
-
-/* Download / export actions are secondary to "Analyze": outline style */
-[data-testid="stDownloadButton"] button {
-    background: var(--clr-surface) !important;
-    color: var(--clr-cobalt) !important;
-    border: 1px solid #bcd0f5 !important;
-    box-shadow: var(--shadow-sm) !important;
-}
-[data-testid="stDownloadButton"] button p { color: var(--clr-cobalt) !important; }
-[data-testid="stDownloadButton"] button:hover {
-    background: #eef4ff !important;
-    border-color: var(--clr-cobalt) !important;
-    box-shadow: var(--shadow-md) !important;
-}
-
-textarea, [data-baseweb="input"] input {
-    font-size: 16px !important;   /* prevents iOS zoom-on-focus */
-    line-height: 1.6 !important;
-}
-
-textarea {
-    border-radius: var(--radius-md) !important;
-    border: 1px solid var(--clr-border-strong) !important;
-    background: #fbfcff !important;
-    transition: border-color var(--dur-fast) var(--ease-snap), box-shadow var(--dur-fast) var(--ease-snap) !important;
-}
-
-textarea:focus {
-    border-color: var(--clr-cobalt) !important;
-    background: #ffffff !important;
-    box-shadow: 0 0 0 4px rgba(3,105,161,0.15) !important;
-}
-
-[data-testid="stForm"] {
-    border: 1px solid var(--clr-border) !important;
-    border-radius: var(--radius-md) !important;
-    background: var(--clr-subtle);
-    padding: 16px !important;
-}
-
-[data-testid="stFileUploaderDropzone"] {
-    border-radius: var(--radius-md) !important;
-    border: 1.5px dashed #b8c7e0 !important;
-    background: linear-gradient(135deg, #f5f8ff, #f2fbfa) !important;
-}
-
-[data-testid="stAlert"] {
-    border-radius: var(--radius-md) !important;
-}
-
-[data-testid="stTabs"] [role="tablist"] {
-    gap: 6px;
-    border-bottom: 1px solid var(--clr-border);
-}
-
-[data-testid="stTabs"] button {
-    font-weight: 600;
-    min-height: 44px;
-    padding: 0 14px !important;
-    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-    transition: background-color var(--dur-fast) var(--ease-snap);
-}
-[data-testid="stTabs"] button:hover { background: rgba(3,105,161,0.06); }
-[data-testid="stTabs"] button[aria-selected="true"] { background: linear-gradient(180deg, rgba(3,105,161,0.08), rgba(3,105,161,0)); }
-[data-testid="stTabs"] button[aria-selected="true"] p { color: var(--clr-cobalt) !important; }
-
-[data-baseweb="tab-highlight"] {
-    background: var(--grad-brand) !important;
-    height: 3px !important;
-    border-radius: 3px;
-}
-
-[data-testid="stProgress"] > div > div > div {
-    background: var(--grad-brand) !important;
-    transition: width .4s var(--ease-snap) !important;
-}
-
-[data-testid="stExpander"] {
-    border: 1px solid var(--clr-border) !important;
-    border-radius: var(--radius-lg) !important;
-    background: var(--clr-surface);
-    box-shadow: var(--shadow-sm);
-    overflow: hidden;
-}
-
-[data-testid="stExpander"] summary {
-    min-height: 50px;
-    font-weight: 600;
-    transition: background-color var(--dur-fast) var(--ease-snap);
-}
-
-[data-testid="stExpander"] summary:hover {
-    background: #f5f8ff;
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] {
-    background: rgba(255,255,255,0.03);
-    border-color: rgba(255,255,255,0.12) !important;
-    box-shadow: none;
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover { background: rgba(255,255,255,0.06); }
-
-/* ---------- Logo / title ---------- */
-.site-logo {
-    width: 76px;
-    height: 76px;
-    object-fit: contain;
-    flex-shrink: 0;
-    border-radius: 18px;
-    filter: drop-shadow(0 0 18px rgba(45,212,191,0.45));
-}
-
-.sidebar-logo {
-    width: 56px;
-    height: 56px;
-    object-fit: contain;
-    margin-bottom: 8px;
-    filter: drop-shadow(0 0 12px rgba(56,189,248,0.40));
-}
-
-.logo-row {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    margin-bottom: 12px;
-}
-
-.logo-title {
-    font-family: var(--font-head);
-    font-size: 44px;
-    line-height: 1.02;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-}
-
-.logo-title span {
-    background: linear-gradient(90deg, #5eead4, #7dd3fc);
-    -webkit-background-clip: text;
-            background-clip: text;
-    color: transparent;
-}
-
-.footer {
-    margin-top: 44px;
-    padding: 22px 20px 6px;
-    border-top: 1px solid var(--clr-border);
-    text-align: center;
-    color: var(--clr-muted);
-    font-size: 13px;
-}
-.footer-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--font-head);
-    font-weight: 700;
-    color: var(--clr-ink);
-    font-size: 15px;
-    margin-bottom: 6px;
-}
-.footer-brand .ico { color: var(--clr-cobalt); }
-
-/* ---------- Highlighted input text ---------- */
-.highlight-box {
-    background: var(--clr-surface);
-    border: 1px solid var(--clr-border);
-    border-radius: var(--radius-md);
-    padding: 16px 18px;
-    line-height: 1.9;
-    color: var(--clr-slate);
-    font-size: 16px;
-    box-shadow: var(--shadow-sm);
-    overflow-wrap: anywhere;
-}
-
-.hl-urgent, .hl-secret, .hl-money, .hl-threat,
-.hl-reward, .hl-pressure, .hl-identity, .hl-link {
-    padding: 1px 5px;
-    border-radius: 5px;
-    font-weight: 600;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
-    border-bottom: 2px solid currentColor;
-}
-.hl-urgent   {background:#fef9c3; color:#854d0e;}
-.hl-secret   {background:#fee2e2; color:#991b1b;}
-.hl-money    {background:#dbeafe; color:#1e40af;}
-.hl-threat   {background:#ffedd5; color:#9a3412;}
-.hl-reward   {background:#f3e8ff; color:#6b21a8;}
-.hl-pressure {background:#fce7f3; color:#9d174d;}
-.hl-identity {background:#ccfbf1; color:#0f766e;}
-.hl-link     {background:#e0e7ff; color:#3730a3; text-decoration: underline;}
-
-/* ---------- Responsive ---------- */
-@media (max-width: 900px) {
-    .hero-grid { grid-template-columns: 1fr; gap: 24px; }
-    .hero-stats { grid-template-columns: repeat(2, 1fr); gap: 16px; }
-    .logo-title { font-size: 34px; }
-    .hero { padding: 28px 26px 22px; }
-    .block-container { padding-left: 1rem; padding-right: 1rem; }
-    .metric-value { font-size: 26px; }
-}
-
-@media (max-width: 640px) {
-    .hero { padding: 22px 18px 18px; border-radius: var(--radius-lg); }
-    .site-logo { width: 58px; height: 58px; }
-    .hero-subtitle { font-size: 16px; }
-    /* content-priority: get phone users to the input box faster; the
-       readiness panel repeats what the subtitle + badges already say */
-    .hero-visual { display: none; }
-    .hero-stats { margin-top: 20px; padding-top: 18px; }
-    .hero-stat-val { font-size: 19px; }
-    .logo-title { font-size: 27px; }
-    .risk-low, .risk-mid, .risk-high, .risk-critical { flex-wrap: wrap; padding: 16px 18px; gap: 14px; }
-    .verdict-label { font-size: 20px; }
-    .verdict-score { text-align: left; width: 100%; }
-    .verdict-score b { display: inline; font-size: 26px; margin-right: 6px; }
-    .glass-card, [class*="st-key-card_"] { padding: 18px; }
-    .howto-step { font-size: 15px; }
-}
-
-/* Respect the OS/browser-level motion preference: collapse every animation
-   and transition to effectively instant so entrances still end in their
-   final, correct state; decorative loops are removed outright. */
-@media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-        animation-duration: 0.001ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.001ms !important;
-        scroll-behavior: auto !important;
-    }
-    .hero-glow, .hero-shield::before, .hero-shield::after { animation: none !important; }
-    .hero-shield::before, .hero-shield::after { opacity: 0; }
-}
-</style>
-""", unsafe_allow_html=True)
 
 # =========================
-# SIDEBAR
+# NO SIDEBAR: everything lives in the main column (phones hide a sidebar,
+# and its floating toggle covered the content). Install has its own section.
 # =========================
-with st.sidebar:
-    if LOGO_HTML:
-        st.markdown(f'<img src="{LOGO_HTML}" class="sidebar-logo" alt="AI Fraud Detector logo">', unsafe_allow_html=True)
-    st.markdown(f"## {T['title']}")
-    st.caption(T["sidebar_tagline"])
+MODE_KEYS = ["sms", "call", "voice", "file", "batch"]
+# The decision threshold is set in the collapsed "For specialists" section
+# at the bottom of the page (key "threshold_slider"); its value is read here,
+# before anything is scored. Default 0.5 = what the stacker is calibrated for.
+threshold = float(st.session_state.get("threshold_slider", 0.5))
 
+# =========================
+# HEADER - logo, name, language switch, then a one-line promise. The input
+# box comes straight after: it is the first thing people should use.
+# =========================
+_logo = (f'<img src="{LOGO_HTML}" class="app-logo" alt="">' if LOGO_HTML
+         else f'<span class="app-logo app-logo-ico">{icon("shield-check")}</span>')
+head_l, head_r = st.columns([3, 2], vertical_alignment="center")
+with head_l:
+    st.markdown(f'<div class="app-header">{_logo}<span class="app-name">AI Fraud Detector</span></div>',
+                unsafe_allow_html=True)
+with head_r:
     st.radio(
-        "🌍 Language / Тіл / Язык",
+        "Тіл · Язык · Language",
         LANG_OPTIONS,
+        # Display only: the option VALUES stay the TEXT keys ("🇰🇿 KZ"...),
+        # flag emoji render as bare letters on Windows.
+        format_func=lambda k: LANG_LABELS.get(k, k),
         index=LANG_OPTIONS.index(st.session_state.lang),
         horizontal=True,
         key="lang_selector",
         on_change=apply_lang_change,
+        label_visibility="collapsed",
     )
-
-    st.divider()
-
-    if st.button(T["install_button"], width="stretch", key="install_toggle_btn"):
-        st.session_state["show_install_instructions"] = not st.session_state.get(
-            "show_install_instructions", False
-        )
-
-    st.divider()
-
-    MODE_KEYS = ["sms", "call", "voice", "file", "batch"]
-    mode = st.selectbox(
-        T["mode"],
-        MODE_KEYS,
-        format_func=lambda k: T[k],
-        key="mode_select",
-        help=T["mode_help"]
-    )
-
-    threshold = st.slider(
-        T["threshold"], 0.1, 0.9, 0.5, 0.05,
-        key="threshold_slider",
-        help=T["threshold_help"]
-    )
-
-    st.divider()
-    st.markdown(f"### 🧪 {T['demo']}")
-
-    demo_texts = {
-        "Fraud SMS": "Срочно! Ваша карта заблокирована. Отправьте код из SMS и перейдите по ссылке http://secure-login.xyz",
-        "Fraud Call": "Здравствуйте, я сотрудник службы безопасности банка. По вашему счету подозрительная операция. Назовите код из SMS, чтобы мы отменили перевод.",
-        "Safe Message": "Привет, завтра урок математики в 9:00. Не забудь тетрадь.",
-        "Fake Delivery": "Ваша посылка задержана. Срочно оплатите таможенную пошлину по ссылке http://delivery-pay-online.xyz",
-        "Fake Prize": "Поздравляем! Вы выиграли приз. Для получения подарка введите номер карты и CVV.",
-        "Relative Scam": "Ваш родственник попал в аварию. Срочно переведите деньги, никому не говорите.",
-        "Fake Job Offer": "Поздравляем, вы приняты на удаленную работу. Для оформления выплат отправьте фото удостоверения, номер карты и OTP-код из SMS.",
-        "Marketplace Prepayment Scam": "Здравствуйте, я покупатель с маркетплейса. Подтвердите получение оплаты: перейдите по ссылке https://safe-deal-confirm.top и введите данные карты.",
-        "Fake Utility Debt": "Уведомление ЖКХ: у вас долг за коммунальные услуги. Во избежание отключения света оплатите сегодня по ссылке http://pay-service-24.site.",
-        "Investment Scam": "Гарантированный доход 30% в неделю! Переведите деньги на инвестиционный счет и сообщите код подтверждения для активации."
-    }
-
-    demo_labels = {
-        "Fraud SMS": T["demo_fraud_sms"],
-        "Fraud Call": T["demo_fraud_call"],
-        "Safe Message": T["demo_safe_message"],
-        "Fake Delivery": T["demo_fake_delivery"],
-        "Fake Prize": T["demo_fake_prize"],
-        "Relative Scam": T["demo_relative_scam"],
-        "Fake Job Offer": T["demo_fake_job_offer"],
-        "Marketplace Prepayment Scam": T["demo_marketplace_scam"],
-        "Fake Utility Debt": T["demo_fake_utility_debt"],
-        "Investment Scam": T["demo_investment_scam"],
-    }
-
-    if "main_input_text" not in st.session_state:
-        st.session_state["main_input_text"] = next(iter(demo_texts.values()))
-
-    def apply_demo_change():
-        # .get()s rather than bare subscripts: on Streamlit Cloud, a browser
-        # tab left open across a redeploy can reconnect and fire this
-        # callback before "demo_select" is re-initialized in the fresh
-        # session state, or with a value from a stale client-side cache —
-        # fall back to the first demo instead of crashing with a KeyError.
-        selected_demo = st.session_state.get("demo_select")
-        st.session_state["main_input_text"] = demo_texts.get(selected_demo, next(iter(demo_texts.values())))
-
-    demo = st.selectbox(
-        T["demo"],
-        list(demo_texts.keys()),
-        key="demo_select",
-        on_change=apply_demo_change,
-        format_func=lambda k: demo_labels.get(k, k),
-    )
-
-    st.divider()
-    st.markdown(f"### 📊 {T['model_metrics']}")
-    st.caption(T["model_metrics_note"].format(n=eval_report["n_test"]))
-    for model_name, acc in model_metrics.items():
-        final_cls = " sb-metric-final" if model_name == fm.MODEL_DISPLAY_NAMES["final"] else ""
-        st.markdown(
-            f'<div class="sb-metric{final_cls}"><div class="sb-metric-row"><span>{model_name}</span><b>{acc}%</b></div>'
-            f'<div class="sb-bar"><i style="width:{max(0.0, min(100.0, acc))}%"></i></div></div>',
-            unsafe_allow_html=True
-        )
-
-    st.divider()
-    with st.expander(f"🛠️ {T['dev_stack']}"):
-        for item in [T["dev_stack_ensemble"], T["dev_stack_feature_eng"], T["badge_domain_analysis"],
-                     T["badge_explainable_ai"], T["dev_stack_risk_boost"], T["dev_stack_scam_scenarios"]]:
-            st.markdown(f"• {item}")
-
-# =========================
-# HERO
-# =========================
-logo_block = f'<img src="{LOGO_HTML}" class="site-logo" alt="AI Fraud Detector logo">' if LOGO_HTML else f'<span class="hero-stat-ico">{icon("shield-check")}</span>'
-
-_hero_stats = "".join(
-    f'<div class="hero-stat"><span class="hero-stat-ico">{icon(ic)}</span>'
-    f'<div><div class="hero-stat-val">{val}</div><div class="hero-stat-label">{label}</div></div></div>'
-    for ic, val, label in [
-        ("database", len(training_data), T["stat_examples"]),
-        ("alert", "24+", T["stat_categories"]),
-        ("target", f"{ENSEMBLE_ACCURACY}%", T["stat_accuracy"]),
-        ("globe", 3, T["stat_languages"]),
-    ]
-)
-_hero_badges = "".join(
-    f'<span class="badge">{icon(ic)}{label}</span>'
-    for ic, label in [
-        ("cpu", T["badge_ensemble_ml"]),
-        ("link", T["badge_domain_analysis"]),
-        ("search", T["badge_explainable_ai"]),
-        ("report", T["badge_risk_report"]),
-    ]
-)
-
-st.markdown(f"""
-<div class="hero">
-    <div class="hero-glow"></div>
-    <div class="hero-grid">
-        <div>
-            <div class="logo-row">
-                {logo_block}
-                <div>
-                    <div class="hero-kicker">{T['hero_kicker']}</div>
-                    <div class="logo-title"><span>AI</span> FRAUD<br>DETECTOR</div>
-                </div>
-            </div>
-            <div class="hero-subtitle">{T['subtitle']}</div>
-            {_hero_badges}
-        </div>
-        <div class="hero-visual">
-            <div class="hero-shield">{icon("shield-check")}</div>
-            <div class="hero-panel">
-                <div class="hero-panel-title">{T['hero_panel_title']}</div>
-                <div class="hero-panel-value">{T['hero_panel_value']}</div>
-                <div class="hero-panel-small">{T['hero_panel_desc']}</div>
-                <div class="hero-models"><span>LR</span><span>RF</span><span>GB</span><span>TF-IDF</span><span>CHAR</span><span class="hero-models-final">STACK</span></div>
-            </div>
-        </div>
-    </div>
-    <div class="hero-stats">{_hero_stats}</div>
-</div>
-""", unsafe_allow_html=True)
-
-# =========================
-# HERO PARTICLE EFFECT (ambient "wow" background)
-# =========================
-st.iframe("""
-<script>
-(function () {
-try {
-    // NOTE: this deliberately uses window.parent, NOT window.top (unlike the
-    // PWA script above). window.parent reaches the actual rendered Streamlit
-    // app page (where .hero lives) exactly one frame up from this component.
-    // window.top overshoots past it: on Streamlit Community Cloud the app is
-    // wrapped in the platform's OWN outer page (a bare "Manage app" shell)
-    // above the real app page, so window.top lands on that wrapper instead -
-    // confirmed live, it has no .hero, so the effect silently never
-    // initialized there even though it worked in every local test (locally
-    // there's no such wrapper, so parent and top happen to be the same
-    // document, which is how this went unnoticed). The PWA script above
-    // correctly wants the true outermost document instead, since that's
-    // what the browser actually reads for the tab's favicon/manifest - these
-    // two scripts have different targets on purpose, don't "fix" this back
-    // to match it.
-    const appWin = window.parent;
-    const appDoc = appWin.document;
-    const CANVAS_ID = 'fd-particle-canvas';
-
-    // Clean up everything left over from the previous Streamlit rerun before
-    // doing anything else - the app page is part of a persistent SPA that
-    // never reloads between reruns, so old canvases/loops/listeners must be
-    // torn down explicitly or they silently pile up forever.
-    const oldCanvas = appDoc.getElementById(CANVAS_ID);
-    if (oldCanvas) oldCanvas.remove();
-    if (appWin.__fdRafId) {
-        appWin.cancelAnimationFrame(appWin.__fdRafId);
-        appWin.__fdRafId = null;
-    }
-    if (appWin.__fdResizeHandler) {
-        appWin.removeEventListener('resize', appWin.__fdResizeHandler);
-        appWin.__fdResizeHandler = null;
-    }
-    if (appWin.__fdHeroObserver) {
-        appWin.__fdHeroObserver.disconnect();
-        appWin.__fdHeroObserver = null;
-    }
-
-    // Wait for .hero to exist in the app page's DOM before drawing anything.
-    // A fixed short retry budget isn't enough on a slow connection or a
-    // Streamlit Community Cloud app waking from sleep (hydration can take
-    // well over a couple of seconds) - use a MutationObserver so we react
-    // the instant it appears, with a generous timeout as a backstop.
-    function waitForHero(callback, timeoutMs) {
-        const existing = appDoc.querySelector('.hero');
-        if (existing) { callback(existing); return; }
-
-        const observer = new appWin.MutationObserver(function () {
-            const hero = appDoc.querySelector('.hero');
-            if (hero) {
-                observer.disconnect();
-                appWin.__fdHeroObserver = null;
-                callback(hero);
-            }
-        });
-        appWin.__fdHeroObserver = observer;
-        observer.observe(appDoc.documentElement || appDoc.body, { childList: true, subtree: true });
-
-        appWin.setTimeout(function () {
-            if (appWin.__fdHeroObserver === observer) {
-                observer.disconnect();
-                appWin.__fdHeroObserver = null;
-            }
-        }, timeoutMs);
-    }
-
-    function init(hero) {
-        const canvas = appDoc.createElement('canvas');
-        canvas.id = CANVAS_ID;
-        canvas.style.position = 'absolute';
-        canvas.style.top = '0';
-        canvas.style.left = '0';
-        canvas.style.width = '100%';
-        canvas.style.height = '100%';
-        canvas.style.display = 'block';
-        canvas.style.pointerEvents = 'none';
-        // No z-index needed: .hero-grid is also position:relative with an
-        // auto z-index, so plain DOM order decides paint order. Inserting
-        // the canvas as the first child keeps it behind all hero content.
-        hero.insertBefore(canvas, hero.firstChild);
-
-        const ctx = canvas.getContext('2d');
-        const dpr = Math.min(appWin.devicePixelRatio || 1, 2);
-        const reduceMotion = !!(appWin.matchMedia &&
-            appWin.matchMedia('(prefers-reduced-motion: reduce)').matches);
-        const LINK_DIST = 150;
-
-        let width = 0, height = 0, particles = [];
-
-        function resize() {
-            width = hero.clientWidth;
-            height = hero.clientHeight;
-            canvas.width = Math.max(1, Math.round(width * dpr));
-            canvas.height = Math.max(1, Math.round(height * dpr));
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        }
-
-        function makeParticles() {
-            const count = Math.max(18, Math.min(45, Math.round((width * height) / 16000)));
-            particles = [];
-            for (let i = 0; i < count; i++) {
-                particles.push({
-                    x: Math.random() * width,
-                    y: Math.random() * height,
-                    vx: (Math.random() - 0.5) * 0.34,
-                    vy: (Math.random() - 0.5) * 0.34,
-                    r: Math.random() * 1.6 + 1.3,
-                    phase: Math.random() * Math.PI * 2
-                });
-            }
-        }
-
-        resize();
-        makeParticles();
-
-        appWin.__fdResizeHandler = function () {
-            resize();
-            makeParticles();
-        };
-        appWin.addEventListener('resize', appWin.__fdResizeHandler);
-
-        function draw(fadeMul) {
-            ctx.clearRect(0, 0, width, height);
-            const t = Date.now() / 1000;
-
-            for (let i = 0; i < particles.length; i++) {
-                const p = particles[i];
-                for (let j = i + 1; j < particles.length; j++) {
-                    const q = particles[j];
-                    const dx = p.x - q.x, dy = p.y - q.y;
-                    const dist = Math.sqrt(dx * dx + dy * dy);
-                    if (dist < LINK_DIST) {
-                        const a = 0.42 * (1 - dist / LINK_DIST) * fadeMul;
-                        ctx.strokeStyle = 'rgba(94,234,212,' + a + ')';
-                        ctx.lineWidth = 1.4;
-                        ctx.beginPath();
-                        ctx.moveTo(p.x, p.y);
-                        ctx.lineTo(q.x, q.y);
-                        ctx.stroke();
-                    }
-                }
-            }
-
-            for (let i = 0; i < particles.length; i++) {
-                const p = particles[i];
-                const twinkle = 0.65 + 0.35 * Math.sin(t * 1.6 + p.phase);
-                ctx.beginPath();
-                ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(255,255,255,' + (0.85 * twinkle * fadeMul) + ')';
-                ctx.fill();
-            }
-        }
-
-        if (reduceMotion) {
-            draw(1);
-            return;
-        }
-
-        const start = Date.now();
-
-        function step() {
-            for (let i = 0; i < particles.length; i++) {
-                const p = particles[i];
-                p.x += p.vx;
-                p.y += p.vy;
-                if (p.x <= 0 || p.x >= width) { p.vx *= -1; p.x = Math.max(0, Math.min(width, p.x)); }
-                if (p.y <= 0 || p.y >= height) { p.vy *= -1; p.y = Math.max(0, Math.min(height, p.y)); }
-            }
-            const fadeMul = Math.min(1, (Date.now() - start) / 1000);
-            draw(fadeMul);
-            appWin.__fdRafId = appWin.requestAnimationFrame(step);
-        }
-
-        step();
-    }
-
-    waitForHero(init, 15000);
-} catch (err) {
-    console.error('[fd-particles] init failed:', err);
-}
-})();
-</script>
-""", height=1, width=1)
-
-# =========================
-# INSTALL INSTRUCTIONS (toggled by the sidebar button)
-# =========================
-if st.session_state.get("show_install_instructions"):
-    with st.container(key="card_install"):
-        st.markdown(section_title("smartphone", T["install_panel_title"], "sky"), unsafe_allow_html=True)
-        st.info(T["howto_easy"])
-        tab_android, tab_iphone, tab_pc = st.tabs([T["install_tab_android"], T["install_tab_iphone"], T["install_tab_pc"]])
-        with tab_android:
-            st.markdown(T["howto_android"].format(apk_url=ANDROID_APK_URL))
-        with tab_iphone:
-            st.link_button(T["checker_button"], checker_url(lang), type="primary", width="stretch")
-            # with ?lang=: a Kazakh/English reader gets the page in their language
-            # (an iPhone has no Kazakh system language to fall back on)
-            st.markdown(T["howto_iphone"].format(url=public_app_url(), checker=checker_url(lang)))
-        with tab_pc:
-            st.markdown(T["howto_pc"])
-            ext_version = extension_version()
-            st.download_button(
-                T["install_extension_download_button"] + (f" · v{ext_version}" if ext_version else ""),
-                build_extension_zip(extension_fingerprint()),
-                file_name=f"AI-Fraud-Detector-extension-{ext_version or 'latest'}.zip",
-                mime="application/zip",
-            )
-            st.markdown(T["install_extension_steps"])
-
-# =========================
-# STATS + HOW TO USE + COLOR LEGEND — collapsed by default so a first-time
-# visitor (especially on mobile) reaches the input box without first
-# scrolling past four stat tiles and a 3-step guide. The safety disclaimer
-# stays visible outside the expander since it matters even to someone who
-# never opens this.
-# =========================
-with st.expander(f"🧭 {T['how_to_use']}", expanded=False):
-    st.markdown(f"""
-    <div class="howto-steps">
-        <div class="howto-step">{T['step1']}</div>
-        <div class="howto-step">{T['step2']}</div>
-        <div class="howto-step">{T['step3']}</div>
-    </div>
-    <div class="legend-title">{T['legend_title']}</div>
-    <div class="legend-row">
-        <span class="legend-chip legend-low">{T['low']}</span>
-        <span class="legend-chip legend-mid">{T['mid']}</span>
-        <span class="legend-chip legend-high">{T['high']}</span>
-        <span class="legend-chip legend-critical">{T['critical']}</span>
-    </div>
-    """, unsafe_allow_html=True)
-
-st.markdown(f'<div class="disclaimer-box">{T["disclaimer"]}</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="app-promise" role="heading" aria-level="1">{T["promise"]}</div>', unsafe_allow_html=True)
 
 # =========================
 # VOICE MODE (speech -> text -> the normal text analysis)
@@ -4325,12 +3311,14 @@ def render_voice_input():
     and put the transcript into the normal text box below, where the user
     can correct it before pressing Analyze. Nothing is analysed or stored
     automatically: the audio is discarded after transcription."""
-    st.info(T["voice_how"])
-    st.caption(f"🎧 {T['voice_tips']}")
-    st.caption(f"🔒 {T['voice_privacy']}")
     if not speech.is_available():
-        st.warning(T["voice_unavailable"])
+        # Speech-to-text not installed on this server: a calm pointer to the
+        # text box below instead of recording tips for a missing microphone.
+        st.info(T["voice_unavailable"], icon=":material/keyboard:")
         return
+    st.info(T["voice_how"])
+    st.caption(f":material/headphones: {T['voice_tips']}")
+    st.caption(f":material/lock: {T['voice_privacy']}")
 
     lang_names = {"auto": T["voice_lang_auto"], "kk": "Қазақша", "ru": "Русский", "en": "English"}
     voice_lang = st.selectbox(T["voice_language"], speech.LANGUAGES,
@@ -4376,91 +3364,166 @@ def render_voice_input():
 
 
 # =========================
-# INPUT
+# INPUT - the hero: what are we checking, one big empty box, one big
+# button, and three examples that fill the box. All five modes stay in the
+# same "mode_select" switch (batch CSV included).
 # =========================
-left, right = st.columns([2.1, 0.9], gap="large")
+# Runs __BODY__ in the page's own context (as a script element added to the
+# page): focus() called from inside an st.iframe helper is ignored by Chrome.
+PAGE_SCRIPT = """<script type="text/plain" id="body">__BODY__</script><script>
+(function () {
+    var d = window.parent.document, s = d.createElement('script');
+    s.textContent = '(function () {' + document.getElementById('body').textContent + '})();';
+    d.head.appendChild(s);
+    s.remove();
+})();
+</script>"""
 
-with left:
-    with st.container(key="card_input"):
+# Screen-reader fixes Streamlit does not make itself, run in the page (its
+# 1px frame is hidden by the stIFrame CSS rule, like every helper frame):
+# <html lang> follows the chosen language (Streamlit always serves "en"),
+# the main column becomes the "main" landmark, every icon ligature
+# ("search", "smartphone"...) is hidden from the accessibility tree so a
+# control is announced by its words only, and the language radios are named
+# by their visible label alone. Re-runs when the language (its content)
+# changes; the observer always calls the latest fix().
+st.iframe(PAGE_SCRIPT.replace("__BODY__", """
+    document.documentElement.lang = '__LANG__';
+    window.__afdA11yFix = function () {
+        var main = document.querySelector('[data-testid="stMain"]');
+        if (main && !main.hasAttribute('role')) main.setAttribute('role', 'main');
+        document.querySelectorAll('[data-testid="stIconMaterial"], [data-testid="stExpanderIcon"], ' +
+                                  '[data-testid="stExpanderToggleIcon"], [data-testid="stIconEmoji"], ' +
+                                  'span[translate="no"][role="img"]')
+            .forEach(function (el) {
+                if (el.getAttribute('aria-hidden') !== 'true') el.setAttribute('aria-hidden', 'true');
+            });
+        // buttons/links with an icon: name them by their words alone (Streamlit
+        // leaves an empty aria-label, and some readers still read the ligature)
+        document.querySelectorAll('button, a[href]').forEach(function (el) {
+            if (!el.querySelector('[aria-hidden="true"]')) return;
+            var c = el.cloneNode(true);
+            c.querySelectorAll('[aria-hidden="true"]').forEach(function (h) { h.remove(); });
+            var name = c.textContent.replace(/\\s+/g, ' ').trim();
+            if (name && el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name);
+        });
+        document.querySelectorAll('label[data-baseweb="radio"]').forEach(function (lab) {
+            var input = lab.querySelector('input[type="radio"]'), name = lab.innerText.trim();
+            if (input && name && input.getAttribute('aria-label') !== name) input.setAttribute('aria-label', name);
+        });
+    };
+    window.__afdA11yFix();
+    if (!window.__afdA11yObserver) {
+        var pending = false;
+        window.__afdA11yObserver = new MutationObserver(function () {
+            if (pending) return;
+            pending = true;
+            setTimeout(function () { pending = false; window.__afdA11yFix(); }, 60);
+        });
+        window.__afdA11yObserver.observe(document.body, {childList: true, subtree: true});
+    }
+""".replace("__LANG__", {"🇰🇿 KZ": "kk", "🇷🇺 RU": "ru", "🇬🇧 EN": "en"}.get(lang, "ru"))), height=1, width=1)
 
-        if mode == "batch":
-            st.markdown(section_title("table", T["batch"], "indigo"), unsafe_allow_html=True)
-            st.markdown(f'<div class="section-subtitle">{T["batch_subtitle"]}</div>', unsafe_allow_html=True)
+EXAMPLE_KEYS = ["bank", "relative", "safe"]
 
-            with st.form("batch_form", clear_on_submit=False):
-                batch_file = st.file_uploader(T["batch_upload"], type=["csv"], key="batch_file_uploader")
-                batch_column = st.text_input(T["batch_column"], value="text", key="batch_column_input")
-                batch_go = st.form_submit_button(T["batch_run"], width="stretch")
 
-            analyze = False
-            input_text = ""
-        else:
-            st.markdown(section_title("pen", T["input_title"], "blue"), unsafe_allow_html=True)
-            st.markdown(f'<div class="section-subtitle">{T["input_subtitle"]}</div>', unsafe_allow_html=True)
-            if mode == "voice":
-                render_voice_input()
+def _fill_example(key):
+    """Example chip: put a ready-made message into the box (callbacks run
+    before the rerun, so the form's text area picks the new value up)."""
+    st.session_state["main_input_text"] = T[f"ex_{key}_text"]
+
+
+with st.container(key="card_input"):
+    mode_col, _mode_pad = st.columns([1, 1])
+    with mode_col:
+        mode = st.selectbox(
+            T["mode"],
+            MODE_KEYS,
+            format_func=lambda k: T[k],
+            key="mode_select",
+            help=T["mode_help"],
+        )
+
+    if mode == "batch":
+        st.markdown(f'<div class="section-subtitle">{T["batch_subtitle"]}</div>', unsafe_allow_html=True)
+        with st.form("batch_form", clear_on_submit=False):
+            batch_file = st.file_uploader(T["batch_upload"], type=["csv"], key="batch_file_uploader")
+            batch_column = st.text_input(T["batch_column"], value="text", key="batch_column_input")
+            batch_go = st.form_submit_button(T["batch_run"], width="stretch", type="primary")
+
+        analyze = False
+        input_text = ""
+    else:
+        if mode == "voice":
+            render_voice_input()
+        elif mode == "call":
+            st.caption(f":material/info: {T['call_transcript_hint']}")
+
+        with st.form("analysis_form", clear_on_submit=False):
+            uploaded = None
+            if mode == "file":
+                uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader")
+
+            if uploaded:
+                input_text = uploaded.read().decode("utf-8", errors="ignore")
+                if len(input_text) > MAX_INPUT_CHARS:
+                    input_text = input_text[:MAX_INPUT_CHARS]
+                    st.warning(T["file_truncated"].format(max_chars=MAX_INPUT_CHARS))
+                st.success(T["file_uploaded"])
             else:
-                st.caption(f"ℹ️ {T['call_transcript_hint']}")
+                # Starts EMPTY (a ?text= share link fills it via session_state).
+                input_text = st.text_area(
+                    T["input_label"],
+                    key="main_input_text",
+                    height=180,
+                    max_chars=MAX_INPUT_CHARS,
+                    placeholder=T["input_placeholder"],
+                )
 
-            with st.form("analysis_form", clear_on_submit=False):
-                uploaded = None
-                if mode == "file":
-                    uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader")
+            analyze = st.form_submit_button(T["analyze"], width="stretch", type="primary",
+                                            icon=":material/search:")
+            if st.session_state.pop("shared_autorun", False):
+                analyze = True
 
-                if uploaded:
-                    input_text = uploaded.read().decode("utf-8", errors="ignore")
-                    if len(input_text) > MAX_INPUT_CHARS:
-                        input_text = input_text[:MAX_INPUT_CHARS]
-                        st.warning(T["file_truncated"].format(max_chars=MAX_INPUT_CHARS))
-                    st.success(T["file_uploaded"])
-                else:
-                    input_text = st.text_area(
-                        T["input_label"],
-                        key="main_input_text",
-                        height=210,
-                        max_chars=MAX_INPUT_CHARS
-                    )
+        if st.session_state.pop("focus_input", False):
+            # After "Check something else": put the cursor back in the box.
+            st.iframe(PAGE_SCRIPT.replace("__BODY__", """
+                setTimeout(function () {
+                    var el = document.querySelector('.st-key-main_input_text textarea');
+                    if (el) { el.scrollIntoView({block: 'center'}); el.focus({preventScroll: true}); }
+                }, 300);
+            """), height=1, width=1)
 
-                # FIX: Show live character/word count below textarea
-                char_count = len(input_text)
-                word_count_val = len(input_text.split()) if input_text.strip() else 0
-                st.caption(f"📝 {T['char_count']}: {char_count} | {T['word_count']}: {word_count_val}")
+        st.markdown(f'<div class="examples-title">{T["examples_title"]}</div>', unsafe_allow_html=True)
+        ex_cols = st.columns(len(EXAMPLE_KEYS))
+        for ex_col, ex_key in zip(ex_cols, EXAMPLE_KEYS):
+            ex_col.button(T[f"ex_{ex_key}_label"], key=f"example_{ex_key}", width="stretch",
+                          on_click=_fill_example, args=(ex_key,))
 
-                analyze = st.form_submit_button(T["analyze"], width="stretch")
-                if st.session_state.pop("shared_autorun", False):
-                    analyze = True
-
-            batch_go = False
-            batch_file = None
-            batch_column = "text"
-
-with right:
-    _features = "".join(
-        f'<div class="feat"><span class="feat-ico tone-{tone}">{icon(ic)}</span><span>{label}</span></div>'
-        for ic, tone, label in [
-            ("text", "blue", T["flist_text_analysis"]),
-            ("link", "cyan", T["flist_domain_analysis"]),
-            ("cpu", "indigo", T["flist_ensemble_ml"]),
-            ("search", "teal", T["flist_explainable_result"]),
-            ("highlighter", "amber", T["flist_highlighted_words"]),
-            ("gauge", "rose", T["flist_risk_gauge"]),
-            ("table", "sky", T["flist_batch_csv"]),
-            ("download", "emerald", T["flist_downloadable_report"]),
-            ("alert", "orange", T["flist_real_scam_scenarios"]),
-            ("zap", "slate", T["flist_rule_risk_boost"]),
-        ]
-    )
-    st.markdown(
-        f'<div class="glass-card feature-list">{section_title("layers", T["features"], "blue")}'
-        f'<div class="feat-grid">{_features}</div></div>',
-        unsafe_allow_html=True,
-    )
+        batch_go = False
+        batch_file = None
+        batch_column = "text"
 
 # =========================
 # HISTORY & FEEDBACK INIT
 # =========================
 if "history" not in st.session_state:
     st.session_state.history = load_history()
+
+# Stored row key -> translated column header, in display order.
+_TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Level": "col_level",
+                  "Risk %": "col_risk", "Features": "col_signs", "Text": "col_text"}
+
+
+def _people_table(df):
+    """Display copy of a history/batch table: headers in the visitor's
+    language and the risk as a whole number out of 100 (as in the verdict).
+    The stored rows and the CSV downloads keep their original keys/values."""
+    out = df.copy()
+    if "Risk %" in out.columns:
+        out["Risk %"] = pd.to_numeric(out["Risk %"], errors="coerce").round().clip(upper=99).astype("Int64")
+    cols = [c for c in _TABLE_HEADERS if c in out.columns] + [c for c in out.columns if c not in _TABLE_HEADERS]
+    return out[cols].rename(columns={k: T[v] for k, v in _TABLE_HEADERS.items()})
 
 # =========================
 # BATCH ANALYSIS
@@ -4511,29 +3574,33 @@ if mode == "batch" and batch_go:
 
                     results = []
                     for t, p in zip(texts, probs):
-                        risk_lbl, _, em = risk_style(p, threshold)
-                        verdict = "FRAUD" if p >= threshold else "SAFE"
+                        risk_lbl, _, _ = risk_style(p, threshold)
                         results.append({
                             "Text": t[:100] + ("..." if len(t) > 100 else ""),
                             "Risk %": round(p * 100, 1),
                             "Level": risk_lbl,
-                            "Verdict": f"{em} {verdict}",
+                            "Verdict": T[VERDICT_BY_LEVEL[verdict_level(p, threshold)][2]],
                         })
 
                     st.markdown(section_title("table", T["batch_results"], "indigo"), unsafe_allow_html=True)
                     results_df = pd.DataFrame(results)
-                    st.dataframe(results_df, width="stretch", hide_index=True)
+                    st.dataframe(_people_table(results_df), width="stretch", hide_index=True)
                     csv_safe_results_df = results_df.assign(Text=results_df["Text"].apply(sanitize_for_csv))
 
-                    fraud_n = sum(1 for r in results if "FRAUD" in r["Verdict"])
-                    safe_n = len(results) - fraud_n
+                    # Counted by the same verdict the rows show (risk_level), so a
+                    # "caution" row is never counted as safe.
+                    _lv = [verdict_level(p, threshold) for p in probs]
+                    _counts = [
+                        (T["short_danger"], sum(1 for v in _lv if v in ("high", "critical"))),
+                        (T["short_caution"], sum(1 for v in _lv if v == "mid")),
+                        (T["short_safe"], sum(1 for v in _lv if v == "low")),
+                    ]
 
                     bc1, bc2 = st.columns([1, 1])
                     with bc1:
                         st.markdown(f"**{T['batch_summary']}**")
-                        sm1, sm2 = st.columns(2)
-                        sm1.metric(T["fraud_count"], fraud_n)
-                        sm2.metric(T["safe_count"], safe_n)
+                        for _col, (_word, _n) in zip(st.columns(3), _counts):
+                            _col.metric(_word, _n)
                         st.download_button(
                             T["download_csv_results"],
                             csv_safe_results_df.to_csv(index=False).encode("utf-8"),
@@ -4543,8 +3610,8 @@ if mode == "batch" and batch_go:
                         )
                     with bc2:
                         summary_df = pd.DataFrame(
-                            {"Count": [fraud_n, safe_n]},
-                            index=[T["fraud_count"], T["safe_count"]],
+                            {"Count": [n for _, n in _counts]},
+                            index=[w for w, _ in _counts],
                         )
                         st.bar_chart(summary_df, height=220)
 
@@ -4557,6 +3624,8 @@ if mode != "batch" and analyze:
     else:
         features, domains = extract_features(input_text)
         X_input = pd.DataFrame([features])
+        char_count = len(input_text)
+        word_count_val = len(input_text.split())
 
         # Stacked ensemble prediction (5 base models + learned combiner)
         scores = ensemble_predict([features], [input_text])
@@ -4607,13 +3676,16 @@ if mode != "batch" and analyze:
             "lang": lang,
         }
         st.session_state.pop("feedback_given", None)
+        # Bring the verdict into view (and focus it) after the rerun.
+        st.session_state["scroll_to_result"] = True
 
         # Save to history with richer info, persisted to disk
         st.session_state.history.append({
             "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "Risk %": round(prob * 100, 1),
             "Level": risk_label,
-            "Verdict": "🚨 FRAUD" if pred == 1 else "✅ SAFE",
+            "Verdict": T[VERDICT_BY_LEVEL[risk_class.removeprefix("risk-")][2]],
+            "LevelKey": risk_class.removeprefix("risk-"),  # shows the entry in any language later
             "Features": len(explanations),
             "Text": input_text[:70] + ("..." if len(input_text) > 70 else ""),
         })
@@ -4628,345 +3700,178 @@ def _model_probs(r):
 
 # =========================
 # RESULT DISPLAY (reads from session_state so it survives feedback/history
-# button clicks instead of disappearing on the next rerun)
+# button clicks instead of disappearing on the next rerun). Order for
+# ordinary people: verdict -> what to do now -> why -> was it right? Model
+# internals live in the collapsed "For specialists" section further down.
+# fraud_logic.risk_level (stored as r["risk_class"]) is the single source of
+# truth for the verdict word, colour, advice, history entry and share text.
 # =========================
+def _check_another():
+    """'Check something else': empty box, old verdict gone, cursor in the box."""
+    st.session_state["main_input_text"] = ""
+    for k in ("last_result", "feedback_given", "deep_analysis_result"):
+        st.session_state.pop(k, None)
+    st.session_state["focus_input"] = True
+
+
+def _domain_box(d, flagged_only=False):
+    """HTML for one detected domain with its warning flags (None when
+    flagged_only and the domain raised no flag)."""
+    flags = domain_flags(d)
+    if not flags and flagged_only:
+        return None
+    if flags:
+        # One short list item per warning: icon + words, no pipes.
+        items = "".join(
+            f'<li>{icon("siren" if sev == "critical" else "alert")}<span>'
+            + html.escape(T[f"domain_flag_{key}"].format(brand=brand) if brand else T[f"domain_flag_{key}"])
+            + '</span></li>'
+            for key, sev, brand in flags
+        )
+    else:
+        items = f'<li>{icon("shield-check")}<span>{T["domain_no_issues"]}</span></li>'
+    return (f'<div class="domain-box"><div class="domain-name">{icon("globe")}<span>{html.escape(d)}</span></div>'
+            f'<ul class="domain-flags">{items}</ul></div>')
+
+
 if mode != "batch" and "last_result" not in st.session_state:
     st.markdown(f'<div class="empty-result"><span class="sec-ico">{icon("search")}</span><span>{T["empty_result_hint"]}</span></div>', unsafe_allow_html=True)
 
 if mode != "batch" and "last_result" in st.session_state:
     r = st.session_state["last_result"]
-    X_input = pd.DataFrame([r["features"]])
-
-    st.markdown(section_title("chart", T["result"], "blue", el_id="fraud-result"), unsafe_allow_html=True)
-    if st.session_state.pop("scroll_to_result", False):
-        # Opened from the Share menu: jump straight to the verdict instead of
-        # leaving the user at the top of the page on a small phone screen.
-        st.iframe("""<script>
-        setTimeout(function () {
-            var el = window.parent.document.getElementById('fraud-result');
-            if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }, 400);
-        </script>""", height=1, width=1)
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.markdown(metric_card("chart", "blue", T["risk"], f'{risk_percent(r["prob"])}%'), unsafe_allow_html=True)
-    c2.markdown(metric_card("alert", "amber", T["detected"], len(r["explanations"])), unsafe_allow_html=True)
-    c3.markdown(metric_card("sliders", "indigo", T["threshold"], f'{r["threshold"]:.2f}'), unsafe_allow_html=True)
-    c4.markdown(metric_card("cpu", "teal", T["models_stacked"], 5), unsafe_allow_html=True)
-    st.caption(f"ℹ️ {T['model_help']} · model {MODEL_FINGERPRINT[:8]}")
-
-    _verdict_icon = {"risk-low": "shield-check", "risk-critical": "siren"}.get(r["risk_class"], "shield-alert")
+    level = r["risk_class"].removeprefix("risk-")
+    v_word, v_say, _v_short, v_icon = VERDICT_BY_LEVEL[level]
+    score_line = T["verdict_score"].format(level=T[level], score=risk_score_100(r["prob"]))
+    # High/critical interrupt a screen reader (alert); low/mid are announced politely.
+    v_role = "alert" if level in ("high", "critical") else "status"
     st.markdown(
-        f'<div class="{r["risk_class"]}" role="status" aria-atomic="true">'
-        f'<span class="verdict-ico">{icon(_verdict_icon)}</span>'
-        f'<div class="verdict-body"><div class="verdict-kicker">{T["result"]}</div><div class="verdict-label">{T.get(r["risk_class"].removeprefix("risk-"), r["risk_label"])}</div></div>'
-        f'<div class="verdict-score"><b>{risk_percent(r["prob"])}%</b><span>{T["risk"]}</span></div></div>',
+        f'<div id="fraud-result" class="verdict {r["risk_class"]}" role="{v_role}" aria-atomic="true" tabindex="-1">'
+        f'<span class="verdict-ico">{icon(v_icon)}</span>'
+        f'<div class="verdict-body"><div class="verdict-label">{T[v_word]}</div>'
+        f'<div class="verdict-say">{T[v_say]}</div>'
+        f'<div class="verdict-risk">{score_line}</div></div></div>',
         unsafe_allow_html=True,
     )
-    st.progress(float(r["prob"]))
+    if st.session_state.pop("scroll_to_result", False):
+        # After "Check" (or opening a shared link): bring the verdict into
+        # view and move keyboard/screen-reader focus to it.
+        st.iframe(PAGE_SCRIPT.replace("__BODY__", """
+            var tries = 0;
+            function go() {
+                var el = document.getElementById('fraud-result');
+                if (!el) { if (++tries < 20) setTimeout(go, 150); return; }
+                var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                el.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
+                el.focus({preventScroll: true});
+            }
+            // The Check button gets focus back when the form re-enables it,
+            // and the verdict can be re-mounted while the page finishes
+            // rendering: re-focus it then, unless the person moved on.
+            function refocus() {
+                var el = document.getElementById('fraud-result'), a = document.activeElement;
+                if (el && a !== el && (!a || a === document.body || a.closest('[data-testid="stFormSubmitButton"]'))) {
+                    el.focus({preventScroll: true});
+                }
+            }
+            setTimeout(go, 250);
+            setTimeout(refocus, 1200);
+            setTimeout(refocus, 2500);
+        """), height=1, width=1)
 
-    # Plain-language verdict shown immediately, not buried in a tab
-    st.markdown(section_title("bulb", T["simple_result"], "amber"), unsafe_allow_html=True)
-    if r["pred"] == 1:
-        st.error(T["bad_advice"])
+    # What to do now: 2-4 numbered actions driven by what was detected.
+    st.markdown(section_title("shield-check", T["todo_title"]), unsafe_allow_html=True)
+    _actions = advice_actions(level, r["features"], r["input_text"])
+    st.markdown('<ol class="todo-list">' + "".join(f"<li>{T[a]}</li>" for a in _actions) + "</ol>",
+                unsafe_allow_html=True)
+
+    # Why: up to 4 plain-language reasons, flagged links, the marked-up text.
+    st.markdown(section_title("search", T["why_title"]), unsafe_allow_html=True)
+    # Rebuilt from the stored features (same rule as at check time) so the
+    # reasons follow a language switch instead of staying in the old language.
+    _why = ([T["feat_disguised"]] if text_normalize.is_disguised(r["input_text"]) else []) + explain(r["features"])
+    if _why:
+        st.markdown('<ul class="why-list">' + "".join(f"<li>{html.escape(e)}</li>" for e in _why[:4]) + "</ul>",
+                    unsafe_allow_html=True)
     else:
-        st.success(T["good_advice"])
-
-    already_gave_feedback = st.session_state.get("feedback_given")
-    fb_label, fb1, fb2 = st.columns([2, 1, 1])
-    fb_label.markdown(
-        f"**{T['feedback_thanks'] if already_gave_feedback else T['feedback_prompt']}**"
+        st.markdown(f'<p class="why-none">{T["no_features"] if level == "low" else T["why_model_only"]}</p>',
+                    unsafe_allow_html=True)
+    for d in r["domains"]:
+        box = _domain_box(d, flagged_only=True)
+        if box:
+            st.markdown(box, unsafe_allow_html=True)
+    # The marked-up message, then a legend for ONLY the categories actually
+    # marked in it (none at all when nothing is highlighted).
+    _marked = highlight_text(r["input_text"])
+    _present = [c for c in HL_CATEGORIES if f'class="hl-{c}"' in _marked]
+    st.markdown(
+        f'<div class="highlight-box">{_marked}</div>'
+        + (('<div class="legend-row legend-row-hl">'
+            + "".join(f'<span class="legend-chip hl-{c}">{T["legend_hl_" + c]}</span>' for c in _present)
+            + '</div>') if _present else ""),
+        unsafe_allow_html=True,
     )
-    if fb1.button(T["feedback_yes"], width="stretch", disabled=bool(already_gave_feedback), key="fb_yes"):
-        append_feedback_entry({
+
+    # Was it right? One quiet row: the question and two small answers side
+    # by side. Logs keep the raw threshold decision ("Predicted", which the
+    # feedback-to-training step reads) next to the verdict the card showed.
+    already_gave_feedback = st.session_state.get("feedback_given")
+
+    def _feedback_entry(correct):
+        return {
             "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "Text": r["input_text"][:200],
             "Predicted": "FRAUD" if r["pred"] == 1 else "SAFE",
+            "Verdict": level,
             "Risk %": round(r["prob"] * 100, 1),
-            "UserSaysCorrect": True,
+            "UserSaysCorrect": correct,
             "Session": _session_id(),
-        })
+        }
+
+    with st.container(key="fb_row", horizontal=True, vertical_alignment="center", gap="small"):
+        st.markdown(f'<span class="fb-q">{T["feedback_thanks"] if already_gave_feedback else T["feedback_prompt"]}</span>',
+                    unsafe_allow_html=True, width="content")
+        with st.container(key="fb_answers", horizontal=True, gap="small", width="content"):
+            fb_yes = st.button(T["feedback_yes"], icon=":material/check:", disabled=bool(already_gave_feedback),
+                               key="fb_yes")
+            fb_no = st.button(T["feedback_no"], icon=":material/close:", disabled=bool(already_gave_feedback),
+                              key="fb_no")
+    if fb_yes:
+        append_feedback_entry(_feedback_entry(True))
         st.session_state["feedback_given"] = True
         st.rerun()
-    if fb2.button(T["feedback_no"], width="stretch", disabled=bool(already_gave_feedback), key="fb_no"):
-        append_feedback_entry({
-            "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "Text": r["input_text"][:200],
-            "Predicted": "FRAUD" if r["pred"] == 1 else "SAFE",
-            "Risk %": round(r["prob"] * 100, 1),
-            "UserSaysCorrect": False,
-            "Session": _session_id(),
-        })
+    if fb_no:
+        append_feedback_entry(_feedback_entry(False))
         # The server's feedback file does not survive a redeploy on
         # Streamlit Cloud, so the visitor also gets the report as a CSV in
-        # the team's data format (mistakes.py) to send to the team.
+        # the team's data format (mistakes.py) to send to the team. Its
+        # "model said ..." text names the verdict the card showed.
         st.session_state["mistakes"] = mistakes.add_row(
             st.session_state.get("mistakes", []),
-            mistakes.make_row(r["input_text"], r["pred"] == 1, r["prob"], "site"))
+            mistakes.make_row(r["input_text"], r["pred"] == 1, r["prob"], "site", said=VERDICT_SAID[level]))
         st.session_state["feedback_given"] = True
         st.rerun()
+    # (The CSV of verdicts marked wrong is offered in "For specialists".)
 
-    if st.session_state.get("mistakes"):
-        st.download_button(
-            T["mistakes_download"].format(n=len(st.session_state["mistakes"])),
-            ("\ufeff" + mistakes.to_csv(st.session_state["mistakes"])).encode("utf-8"),
-            file_name=f"ai-fraud-detector-mistakes-{datetime.now():%Y-%m-%d}.csv",
-            mime="text/csv",
-            key="mistakes_download",
-            help=T["mistakes_note"],
-        )
-
-    chart_col1, chart_col2 = st.columns(2)
-    with chart_col1:
-        st.markdown(render_risk_meter(r["prob"], r["threshold"], T["gauge_title"], T["meter_score"], T["threshold"], T["meter_aria"]), unsafe_allow_html=True)
-    with chart_col2:
-        st.markdown(f"**{T['model_compare']}**")
-        model_df = pd.DataFrame(
-            {"Probability (%)": [p * 100 for p in _model_probs(r)]},
-            index=[fm.MODEL_DISPLAY_NAMES[k] for k in fm.BASE_MODELS],
-        )
-        st.bar_chart(model_df, height=220)
-
-        probs_spread = max(_model_probs(r)) - min(_model_probs(r))
-        if probs_spread < 0.15:
-            agreement_msg = T["agreement_high"]
-        elif probs_spread < 0.35:
-            agreement_msg = T["agreement_mid"]
-        else:
-            agreement_msg = T["agreement_low"]
-        st.caption(f"**{T['agreement_title']}:** {agreement_msg}")
-
-    tab1, tab2, tab3, tab4 = st.tabs([
-        T["explain_tab"],
-        f"🧠 {T['vector']}",
-        f"📥 {T['report']}",
-        f"📜 {T['history']}"
-    ])
-
-    with tab1:
-        st.subheader(T["why"])
-        if r["explanations"]:
-            chips = "".join([f'<span class="feature-chip">{e}</span>' for e in r["explanations"]])
-            st.markdown(chips, unsafe_allow_html=True)
-        else:
-            st.success(T["no_features"])
-
-        st.subheader(T["highlighted"])
-        st.markdown(f"""
-        <div class="legend-title">{T['legend_hl_title']}</div>
-        <div class="legend-row">
-            <span class="legend-chip hl-urgent">⏰ {T['legend_hl_urgent']}</span>
-            <span class="legend-chip hl-secret">🔑 {T['legend_hl_secret']}</span>
-            <span class="legend-chip hl-money">💰 {T['legend_hl_money']}</span>
-            <span class="legend-chip hl-threat">⚠️ {T['legend_hl_threat']}</span>
-            <span class="legend-chip hl-reward">🎁 {T['legend_hl_reward']}</span>
-            <span class="legend-chip hl-pressure">🤫 {T['legend_hl_pressure']}</span>
-            <span class="legend-chip hl-identity">🪪 {T['legend_hl_identity']}</span>
-            <span class="legend-chip hl-link">🔗 {T['legend_hl_link']}</span>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown(
-            f'<div class="highlight-box">{highlight_text(r["input_text"])}</div>',
-            unsafe_allow_html=True
-        )
-
-        st.subheader(T["domain"])
-        if r["domains"]:
-            for d in r["domains"]:
-                flags = domain_flags(d)
-                if flags:
-                    flag_str = " | ".join(
-                        ("🔴 " if sev == "critical" else "⚠️ ")
-                        + html.escape(
-                            T[f"domain_flag_{key}"].format(brand=brand) if brand else T[f"domain_flag_{key}"]
-                        )
-                        for key, sev, brand in flags
-                    )
-                else:
-                    flag_str = T["domain_no_issues"]
-                st.markdown(
-                    f'<div class="domain-box">🌐 {html.escape(d)}<br><small style="color:#94a3b8">{flag_str}</small></div>',
-                    unsafe_allow_html=True
-                )
-        else:
-            st.info(T["no_domain"])
-
-        st.subheader(T["feature_contrib"])
-        coef = lr_model.named_steps["clf"].coef_[0]
-        feature_names = list(X_input.columns)
-        contrib = []
-        for name, value, w in zip(feature_names, X_input.iloc[0], coef):
-            contrib.append([feature_label(name), round(float(value), 3), round(float(w), 3), round(float(value) * round(float(w), 3), 3)])
-
-        contrib_df = pd.DataFrame(contrib, columns=[T["feature_col"], T["value_col"], T["weight_col"], T["contribution_col"]])
-        st.dataframe(
-            contrib_df.sort_values(T["contribution_col"], ascending=False),
-            width="stretch",
-            hide_index=True
-        )
-
-        st.subheader(T["feature_importance"])
-        rf_importances = rf_model.named_steps["clf"].feature_importances_
-        imp_df = pd.DataFrame({
-            T["feature_col"]: [feature_label(name) for name in feature_names],
-            T["importance_col"]: [round(float(i), 4) for i in rf_importances]
-        }).sort_values(T["importance_col"], ascending=False)
-        st.dataframe(imp_df, width="stretch", hide_index=True)
-
-        # Words the TF-IDF/Naive Bayes model learned directly from the
-        # training text — not from the hand-curated keyword lists above.
-        st.subheader(T["learned_words"])
-        vectorizer = tfidf_model.named_steps["tfidf"]
-        nb = tfidf_model.named_steps["clf"]
-        vocab = np.array(vectorizer.get_feature_names_out())
-        log_ratio = nb.feature_log_prob_[1] - nb.feature_log_prob_[0]
-        top_n = min(10, len(vocab))
-        top_fraud_idx = np.argsort(log_ratio)[-top_n:][::-1]
-        top_safe_idx = np.argsort(log_ratio)[:top_n]
-
-        lw1, lw2 = st.columns(2)
-        with lw1:
-            st.markdown(f"**{T['learned_fraud_words']}**")
-            chips = "".join(
-                f'<span class="feature-chip" style="background:#fee2e2;color:#991b1b;border-color:#fecaca;">{w}</span>'
-                for w in vocab[top_fraud_idx]
-            )
-            st.markdown(chips, unsafe_allow_html=True)
-        with lw2:
-            st.markdown(f"**{T['learned_safe_words']}**")
-            chips = "".join(
-                f'<span class="feature-chip" style="background:#dcfce7;color:#166534;border-color:#bbf7d0;">{w}</span>'
-                for w in vocab[top_safe_idx]
-            )
-            st.markdown(chips, unsafe_allow_html=True)
-
-    with tab2:
-        st.subheader(T["vector"])
-        display_df = X_input.T.reset_index()
-        display_df.columns = [T["feature_col"], T["value_col"]]
-        display_df[T["feature_col"]] = display_df[T["feature_col"]].apply(feature_label)
-        st.dataframe(display_df, width="stretch", hide_index=True)
-
-        st.subheader(T["text_stats"])
-        ts1, ts2, ts3 = st.columns(3)
-        ts1.metric(T["char_count"], r["char_count"])
-        ts2.metric(T["word_count"], r["word_count_val"])
-        ts3.metric("URLs", len(r["domains"]))
-
-    with tab3:
-        report = f"""
-AI Fraud Detector Report
-========================
-Date: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-Language: {r["lang"]}
-
-INPUT TEXT:
-{r["input_text"]}
-
-ANALYSIS RESULTS:
------------------
-Logistic Regression probability: {r["lr_prob"]*100:.1f}%
-Random Forest probability:       {r["rf_prob"]*100:.1f}%
-Gradient Boosting probability:   {r["gb_prob"]*100:.1f}%
-Text Patterns (TF-IDF) probability: {r["tfidf_prob"]*100:.1f}%
-Char n-grams (LR) probability:   {r.get("char_prob", 0.0)*100:.1f}%
-Plain average of 5 models:       {r["raw_prob"]*100:.1f}%
-Model agreement spread:          {(max(_model_probs(r)) - min(_model_probs(r)))*100:.1f} pts
-Rule boost (stacker input):      +{r["boost"]*100:.1f}%
-Final fraud risk (stacked, calibrated): {r["prob"]*100:.1f}%
-Risk level:                      {r["risk_label"]}
-Decision threshold:              {r["threshold"]}
-Prediction:                      {"FRAUD" if r["pred"] == 1 else "SAFE"}
-
-DETECTED FEATURES ({len(r["explanations"])}):
-{chr(10).join("- " + e for e in r["explanations"]) if r["explanations"] else "No strong fraud indicators"}
-
-DETECTED DOMAINS ({len(r["domains"])}):
-{chr(10).join("- " + d for d in r["domains"]) if r["domains"] else "No domains"}
-
-TEXT STATS:
-Characters: {r["char_count"]}
-Words: {r["word_count_val"]}
-
-SECURITY ADVICE:
-{T["bad_advice"] if r["pred"] == 1 else T["good_advice"]}
-"""
-        result_json = json.dumps({
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "language": r["lang"],
-            "input_text": r["input_text"],
-            "probabilities": {
-                "logistic_regression": round(r["lr_prob"], 4),
-                "random_forest": round(r["rf_prob"], 4),
-                "gradient_boosting": round(r["gb_prob"], 4),
-                "text_patterns_tfidf": round(r["tfidf_prob"], 4),
-                "char_ngrams": round(r.get("char_prob", 0.0), 4),
-                "ensemble_raw": round(r["raw_prob"], 4),
-                "rule_boost": round(r["boost"], 4),
-                "final": round(r["prob"], 4),
-            },
-            "model_agreement_spread": round(max(_model_probs(r)) - min(_model_probs(r)), 4),
-            "threshold": r["threshold"],
-            "prediction": "FRAUD" if r["pred"] == 1 else "SAFE",
-            "risk_level": r["risk_label"],
-            "detected_features": r["explanations"],
-            "detected_domains": r["domains"],
-        }, ensure_ascii=False, indent=2)
-
-        dl1, dl2 = st.columns(2)
-        dl1.download_button(
-            T["download"],
-            report,
-            file_name=f"fraud_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
-            width="stretch"
-        )
-        dl2.download_button(
-            T["download_json"],
-            result_json,
-            file_name=f"fraud_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
-            mime="application/json",
-            width="stretch"
-        )
-
-    with tab4:
-        if st.session_state.history:
-            history_df = pd.DataFrame(st.session_state.history)
-            st.dataframe(
-                history_df,
-                width="stretch",
-                hide_index=True
-            )
-            hc1, hc2 = st.columns(2)
-            csv_safe_history_df = history_df.assign(Text=history_df["Text"].apply(sanitize_for_csv))
-            hc1.download_button(
-                T["download_history"],
-                csv_safe_history_df.to_csv(index=False).encode("utf-8"),
-                file_name=f"fraud_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-                mime="text/csv",
-                width="stretch",
-            )
-            if hc2.button(T["clear_history"], width="stretch"):
-                st.session_state.history = []
-                save_history([])
-                st.rerun()
-        else:
-            st.info(T["no_history"])
+    # Next steps, a pair: check something else / send the verdict to someone
+    # close (the share text carries only the verdict, never the message).
+    share_msg = T["share_text"].format(verdict=T[v_word], sentence=T[v_say], url=public_app_url())
+    with st.container(key="next_row", horizontal=True, gap="small"):
+        st.button(T["check_another"], key="check_another_btn", icon=":material/refresh:", width="stretch",
+                  on_click=_check_another)
+        st.link_button(T["share_relative"], "https://wa.me/?text=" + quote(share_msg),
+                       icon=":material/share:", width="stretch")
 
     # =========================
     # DEEP ANALYSIS (optional, opt-in per click — sends text to Claude)
     # =========================
-    # Always rendered, matching the documented behavior in README.md: when
-    # no ANTHROPIC_API_KEY is configured, the section explains that plainly
-    # instead of a dead-end button — rather than disappearing entirely,
-    # which left users wondering if the feature existed at all.
-    with st.container(key="card_deep"):
-        st.markdown(section_title("sparkles", T["deep_analysis_title"].removeprefix("🧠 "), "teal"), unsafe_allow_html=True)
-        st.markdown(T["deep_analysis_intro"])
-        st.caption(T["deep_analysis_privacy_note"])
+    # Shown only when the site owner configured ANTHROPIC_API_KEY: an
+    # unavailable feature is hidden, not explained with a developer message.
+    if get_anthropic_api_key():
+        with st.container(key="card_deep"):
+            st.markdown(section_title("sparkles", T["deep_analysis_title"]), unsafe_allow_html=True)
+            st.markdown(T["deep_analysis_intro"])
+            st.caption(T["deep_analysis_privacy_note"])
 
-        if not get_anthropic_api_key():
-            st.info(T["deep_analysis_not_configured"])
-        else:
             last_click = st.session_state.get("deep_analysis_last_click")
             cooldown_remaining = 0.0
             if last_click is not None:
@@ -4990,4 +3895,387 @@ SECURITY ADVICE:
                 st.markdown(f"**{T['deep_analysis_result_title']}**")
                 st.info(st.session_state["deep_analysis_result"])
 
-st.markdown(f'<div class="footer"><div class="footer-brand">{icon("shield-check")}AI Fraud Detector</div><div>{T["footer"]} · {T["badge_ensemble_ml"]} · {datetime.now().year}</div></div>', unsafe_allow_html=True)
+# =========================
+# MY CHECKS (history) - its own section below the result, shown before the
+# first check too (friendly empty state). A compact list that fits a phone:
+# verdict word + "N/100", short time, the start of the text; newest first.
+# The stored rows keep their keys (CSV download = everything, unchanged).
+# =========================
+HISTORY_SHOWN = 20
+
+
+def _history_item(e):
+    """One history entry as an <li>, in the current language. Entries saved
+    before "LevelKey" existed get their level back from the stored risk."""
+    try:
+        risk = float(e.get("Risk %"))
+    except (TypeError, ValueError):
+        risk = None
+    lvl = e.get("LevelKey")
+    if lvl not in VERDICT_BY_LEVEL and risk is not None:
+        lvl = verdict_level(risk / 100, 0.5)
+    if lvl in VERDICT_BY_LEVEL:
+        word, ico = T[VERDICT_BY_LEVEL[lvl][2]], VERDICT_BY_LEVEL[lvl][3]
+    else:
+        word, ico, lvl = str(e.get("Verdict", "")), "search", "none"
+    score = f"{int(min(99, round(risk)))}/100" if risk is not None else ""
+    raw_time = str(e.get("Time", ""))
+    try:
+        when = datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S").strftime("%d.%m %H:%M")
+    except ValueError:
+        when = raw_time
+    return (f'<li class="hist-item"><div class="hist-top">'
+            f'<span class="hist-verdict lv-{lvl}">{icon(ico)}{html.escape(word)}</span>'
+            f'<span class="hist-score">{score}</span>'
+            f'<time class="hist-time" datetime="{html.escape(raw_time, quote=True)}">{html.escape(when)}</time></div>'
+            f'<div class="hist-text">{html.escape(str(e.get("Text", "")))}</div></li>')
+
+
+st.markdown(section_title("table", T["history"]), unsafe_allow_html=True)
+if st.session_state.history:
+    _entries = list(reversed(st.session_state.history))
+    st.markdown('<ol class="hist-list">' + "".join(_history_item(e) for e in _entries[:HISTORY_SHOWN]) + "</ol>",
+                unsafe_allow_html=True)
+    if len(_entries) > HISTORY_SHOWN:
+        st.caption(T["history_more"].format(n=HISTORY_SHOWN))
+    history_df = pd.DataFrame(st.session_state.history)
+    csv_safe_history_df = history_df.assign(Text=history_df["Text"].apply(sanitize_for_csv))
+    with st.container(key="hist_actions", horizontal=True, gap="small"):
+        st.download_button(
+            T["download_history"],
+            csv_safe_history_df.to_csv(index=False).encode("utf-8"),
+            file_name=f"fraud_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+            width="stretch",
+            icon=":material/download:",
+        )
+        clear_clicked = st.button(T["clear_history"], width="stretch", key="clear_history_btn", icon=":material/delete:")
+    if clear_clicked:
+        st.session_state.history = []
+        save_history([])
+        st.rerun()
+else:
+    st.markdown(f'<div class="empty-result"><span class="sec-ico">{icon("table")}</span>'
+                f'<span>{T["no_history"]}</span></div>', unsafe_allow_html=True)
+
+# =========================
+# INSTALL ON A PHONE - its own section after "My checks" (the only way in;
+# show_install_instructions, set by tests or old sessions, opens it).
+# =========================
+st.markdown(section_title("smartphone", T["install_section"], el_id="install-section"), unsafe_allow_html=True)
+st.markdown(T["howto_easy"])
+with st.expander(T["install_panel_title"], icon=":material/smartphone:",
+                 expanded=bool(st.session_state.get("show_install_instructions"))):
+    tab_android, tab_iphone, tab_pc = st.tabs([T["install_tab_android"], T["install_tab_iphone"], T["install_tab_pc"]])
+    with tab_android:
+        st.markdown(T["howto_android"].format(apk_url=ANDROID_APK_URL))
+    with tab_iphone:
+        st.link_button(T["checker_button"], checker_url(lang), type="primary", width="stretch")
+        # with ?lang=: a Kazakh/English reader gets the page in their language
+        # (an iPhone has no Kazakh system language to fall back on)
+        st.markdown(T["howto_iphone"].format(url=public_app_url(), checker=checker_url(lang)))
+    with tab_pc:
+        st.markdown(T["howto_pc"])
+        ext_version = extension_version()
+        st.download_button(
+            T["install_extension_download_button"] + (f" · v{ext_version}" if ext_version else ""),
+            build_extension_zip(extension_fingerprint()),
+            file_name=f"AI-Fraud-Detector-extension-{ext_version or 'latest'}.zip",
+            mime="application/zip",
+            icon=":material/download:",
+        )
+        st.markdown(T["install_extension_steps"])
+
+# =========================
+# FOR SPECIALISTS / ABOUT THE MODEL (collapsed, one place for every model
+# internal): the decision threshold, held-out accuracy, and for the current
+# result the risk meter, per-model scores, LR weights, RF importances, the
+# learned vocabulary, the feature vector, the TXT/JSON reports and the
+# "mistakes" CSV. No tabs: plain sub-headings, read top to bottom.
+# =========================
+with st.expander(T["specialists_title"], icon=":material/science:"):
+    st.slider(T["threshold"], 0.1, 0.9, 0.5, 0.05, key="threshold_slider", help=T["threshold_help"])
+    st.caption(f":material/info: {T['model_help']} · model {MODEL_FINGERPRINT[:8]}")
+
+    st.markdown(f"**{T['model_metrics']}**")
+    st.caption(T["model_metrics_note"].format(n=eval_report["n_test"]))
+    for model_name, acc in model_metrics.items():
+        final_cls = " sb-metric-final" if model_name == fm.MODEL_DISPLAY_NAMES["final"] else ""
+        st.markdown(
+            f'<div class="sb-metric{final_cls}"><div class="sb-metric-row"><span>{model_name}</span><b>{acc:.0f}%</b></div>'
+            f'<div class="sb-bar"><i style="width:{max(0.0, min(100.0, acc))}%"></i></div></div>',
+            unsafe_allow_html=True
+        )
+
+    if mode != "batch" and "last_result" in st.session_state:
+        r = st.session_state["last_result"]
+        X_input = pd.DataFrame([r["features"]])
+        st.divider()
+        chart_col1, chart_col2 = st.columns(2)
+        with chart_col1:
+            st.markdown(render_risk_meter(r["prob"], r["threshold"], T["gauge_title"], T["meter_score"], T["threshold"], T["meter_aria"]), unsafe_allow_html=True)
+        with chart_col2:
+            st.markdown(f"**{T['model_compare']}**")
+            model_df = pd.DataFrame(
+                {"%": [round(p * 100) for p in _model_probs(r)]},
+                index=[fm.MODEL_DISPLAY_NAMES[k] for k in fm.BASE_MODELS],
+            )
+            st.bar_chart(model_df, height=220)
+
+            probs_spread = max(_model_probs(r)) - min(_model_probs(r))
+            if probs_spread < 0.15:
+                agreement_msg = T["agreement_high"]
+            elif probs_spread < 0.35:
+                agreement_msg = T["agreement_mid"]
+            else:
+                agreement_msg = T["agreement_low"]
+            st.caption(f"**{T['agreement_title']}:** {agreement_msg}")
+
+        st.subheader(T["domain"], anchor=False)
+        if r["domains"]:
+            for d in r["domains"]:
+                st.markdown(_domain_box(d), unsafe_allow_html=True)
+        else:
+            st.caption(T["no_domain"])
+
+        st.subheader(T["feature_contrib"], anchor=False)
+        coef = lr_model.named_steps["clf"].coef_[0]
+        feature_names = list(X_input.columns)
+        contrib = []
+        for name, value, w in zip(feature_names, X_input.iloc[0], coef):
+            contrib.append([feature_label(name), round(float(value), 3), round(float(w), 3), round(float(value) * round(float(w), 3), 3)])
+
+        contrib_df = pd.DataFrame(contrib, columns=[T["feature_col"], T["value_col"], T["weight_col"], T["contribution_col"]])
+        st.dataframe(
+            contrib_df.sort_values(T["contribution_col"], ascending=False),
+            width="stretch",
+            hide_index=True
+        )
+
+        st.subheader(T["feature_importance"], anchor=False)
+        rf_importances = rf_model.named_steps["clf"].feature_importances_
+        imp_df = pd.DataFrame({
+            T["feature_col"]: [feature_label(name) for name in feature_names],
+            T["importance_col"]: [round(float(i), 4) for i in rf_importances]
+        }).sort_values(T["importance_col"], ascending=False)
+        st.dataframe(imp_df, width="stretch", hide_index=True)
+
+        # Words the TF-IDF/Naive Bayes model learned directly from the
+        # training text - not from the hand-curated keyword lists above.
+        # "+" / "−" carry the meaning, the colour only repeats it.
+        st.subheader(T["learned_words"], anchor=False)
+        st.caption(T["learned_words_legend"])
+        vectorizer = tfidf_model.named_steps["tfidf"]
+        nb = tfidf_model.named_steps["clf"]
+        vocab = np.array(vectorizer.get_feature_names_out())
+        log_ratio = nb.feature_log_prob_[1] - nb.feature_log_prob_[0]
+        top_n = min(10, len(vocab))
+        top_fraud_idx = np.argsort(log_ratio)[-top_n:][::-1]
+        top_safe_idx = np.argsort(log_ratio)[:top_n]
+
+        lw1, lw2 = st.columns(2)
+        with lw1:
+            st.markdown(f"**{T['learned_fraud_words']}**")
+            st.markdown("".join(
+                f'<span class="feature-chip chip-fraud"><b class="chip-sign">+</b>{html.escape(str(w))}</span>'
+                for w in vocab[top_fraud_idx]
+            ), unsafe_allow_html=True)
+        with lw2:
+            st.markdown(f"**{T['learned_safe_words']}**")
+            st.markdown("".join(
+                f'<span class="feature-chip chip-safe"><b class="chip-sign">−</b>{html.escape(str(w))}</span>'
+                for w in vocab[top_safe_idx]
+            ), unsafe_allow_html=True)
+
+        st.subheader(T["vector"], anchor=False)
+        display_df = X_input.T.reset_index()
+        display_df.columns = [T["feature_col"], T["value_col"]]
+        display_df[T["feature_col"]] = display_df[T["feature_col"]].apply(feature_label)
+        st.dataframe(display_df, width="stretch", hide_index=True)
+
+        st.subheader(T["text_stats"], anchor=False)
+        ts1, ts2, ts3 = st.columns(3)
+        ts1.metric(T["char_count"], r["char_count"])
+        ts2.metric(T["word_count"], r["word_count_val"])
+        ts3.metric("URLs", len(r["domains"]))
+
+        st.subheader(T["report"], anchor=False)
+        _lvl = r["risk_class"].removeprefix("risk-")
+        _vw, _vs, _, _ = VERDICT_BY_LEVEL[_lvl]
+        _advice = "\n".join(f"{i}. {T[a]}" for i, a in enumerate(advice_actions(_lvl, r["features"], r["input_text"]), 1))
+        report = f"""
+AI Fraud Detector Report
+========================
+Date: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+Language: {r["lang"]}
+
+INPUT TEXT:
+{r["input_text"]}
+
+ANALYSIS RESULTS:
+-----------------
+Logistic Regression probability: {r["lr_prob"]*100:.0f}%
+Random Forest probability:       {r["rf_prob"]*100:.0f}%
+Gradient Boosting probability:   {r["gb_prob"]*100:.0f}%
+Text Patterns (TF-IDF) probability: {r["tfidf_prob"]*100:.0f}%
+Char n-grams (LR) probability:   {r.get("char_prob", 0.0)*100:.0f}%
+Plain average of 5 models:       {r["raw_prob"]*100:.0f}%
+Model agreement spread:          {(max(_model_probs(r)) - min(_model_probs(r)))*100:.0f} pts
+Rule boost (stacker input):      +{r["boost"]*100:.0f}%
+Final fraud risk (stacked, calibrated): {r["prob"]*100:.0f}%
+Verdict (as shown):              {T[_vw]} ({VERDICT_SAID[_lvl]})
+Risk level:                      {r["risk_label"]}
+Decision threshold:              {r["threshold"]}
+At or above the threshold:       {"yes" if r["pred"] == 1 else "no"}
+
+DETECTED FEATURES ({len(r["explanations"])}):
+{chr(10).join("- " + e for e in r["explanations"]) if r["explanations"] else "No strong fraud indicators"}
+
+DETECTED DOMAINS ({len(r["domains"])}):
+{chr(10).join("- " + d for d in r["domains"]) if r["domains"] else "No domains"}
+
+TEXT STATS:
+Characters: {r["char_count"]}
+Words: {r["word_count_val"]}
+
+VERDICT AND ADVICE:
+{T[_vw]}. {T[_vs]}
+{_advice}
+"""
+        result_json = json.dumps({
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "language": r["lang"],
+            "input_text": r["input_text"],
+            "probabilities": {
+                "logistic_regression": round(r["lr_prob"], 4),
+                "random_forest": round(r["rf_prob"], 4),
+                "gradient_boosting": round(r["gb_prob"], 4),
+                "text_patterns_tfidf": round(r["tfidf_prob"], 4),
+                "char_ngrams": round(r.get("char_prob", 0.0), 4),
+                "ensemble_raw": round(r["raw_prob"], 4),
+                "rule_boost": round(r["boost"], 4),
+                "final": round(r["prob"], 4),
+            },
+            "model_agreement_spread": round(max(_model_probs(r)) - min(_model_probs(r)), 4),
+            "threshold": r["threshold"],
+            # the verdict the card showed (risk_level); the raw threshold
+            # decision is kept as a plain yes/no, not as a verdict word
+            "verdict": VERDICT_SAID[_lvl],
+            "risk_level_key": _lvl,
+            "risk_level": r["risk_label"],
+            "at_or_above_threshold": bool(r["pred"] == 1),
+            "detected_features": r["explanations"],
+            "detected_domains": r["domains"],
+        }, ensure_ascii=False, indent=2)
+
+        dl1, dl2 = st.columns(2)
+        dl1.download_button(
+            T["download"],
+            report,
+            file_name=f"fraud_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
+            width="stretch",
+            icon=":material/description:",
+        )
+        dl2.download_button(
+            T["download_json"],
+            result_json,
+            file_name=f"fraud_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+            mime="application/json",
+            width="stretch",
+            icon=":material/data_object:",
+        )
+
+    # Outside the result guard: "Check something else" clears the result,
+    # the verdicts marked wrong stay in this session until downloaded.
+    if st.session_state.get("mistakes"):
+        st.divider()
+        st.download_button(
+            T["mistakes_download"].format(n=len(st.session_state["mistakes"])),
+            ("﻿" + mistakes.to_csv(st.session_state["mistakes"])).encode("utf-8"),
+            file_name=f"ai-fraud-detector-mistakes-{datetime.now():%Y-%m-%d}.csv",
+            mime="text/csv",
+            key="mistakes_download",
+            icon=":material/download:",
+        )
+        st.caption(T["mistakes_note"])
+
+# =========================
+# ABOUT THE PROJECT / FOR THE JURY (collapsed): what used to be the hero
+# (stats, models, badges), the feature list, how-to and the tech stack.
+# =========================
+with st.expander(T["about_title"], icon=":material/info:"):
+    _hero_stats = "".join(
+        f'<div class="hero-stat"><span class="hero-stat-ico">{icon(ic)}</span>'
+        f'<div><div class="hero-stat-val">{val}</div><div class="hero-stat-label">{label}</div></div></div>'
+        for ic, val, label in [
+            ("database", len(training_data), T["stat_examples"]),
+            ("alert", "24+", T["stat_categories"]),
+            ("target", f"{ENSEMBLE_ACCURACY:.0f}%", T["stat_accuracy"]),
+            ("globe", 3, T["stat_languages"]),
+        ]
+    )
+    _hero_badges = "".join(
+        f'<span class="badge">{icon(ic)}{label}</span>'
+        for ic, label in [
+            ("cpu", T["badge_ensemble_ml"]),
+            ("link", T["badge_domain_analysis"]),
+            ("search", T["badge_explainable_ai"]),
+            ("report", T["badge_risk_report"]),
+        ]
+    )
+    st.markdown(
+        f'<p class="about-lead">{T["subtitle"]}</p>{_hero_badges}'
+        f'<div class="hero-panel"><div class="hero-panel-title">{T["hero_panel_title"]}</div>'
+        f'<div class="hero-panel-value">{T["hero_panel_value"]}</div>'
+        f'<div class="hero-panel-small">{T["hero_panel_desc"]}</div>'
+        f'<div class="hero-models"><span>LR</span><span>RF</span><span>GB</span><span>TF-IDF</span><span>CHAR</span>'
+        f'<span class="hero-models-final">STACK</span></div></div>'
+        f'<div class="hero-stats">{_hero_stats}</div>',
+        unsafe_allow_html=True,
+    )
+
+    _features = "".join(
+        f'<div class="feat"><span class="feat-ico">{icon(ic)}</span><span>{label}</span></div>'
+        for ic, label in [
+            ("text", T["flist_text_analysis"]),
+            ("link", T["flist_domain_analysis"]),
+            ("cpu", T["flist_ensemble_ml"]),
+            ("search", T["flist_explainable_result"]),
+            ("highlighter", T["flist_highlighted_words"]),
+            ("gauge", T["flist_risk_gauge"]),
+            ("table", T["flist_batch_csv"]),
+            ("download", T["flist_downloadable_report"]),
+            ("alert", T["flist_real_scam_scenarios"]),
+            ("zap", T["flist_rule_risk_boost"]),
+        ]
+    )
+    st.markdown(f'{section_title("layers", T["features"])}<div class="feat-grid">{_features}</div>',
+                unsafe_allow_html=True)
+
+    st.markdown(f"""
+    {section_title("bulb", T["how_to_use"])}
+    <div class="howto-steps">
+        <div class="howto-step">{T['step1']}</div>
+        <div class="howto-step">{T['step2']}</div>
+        <div class="howto-step">{T['step3']}</div>
+    </div>
+    <div class="legend-title">{T['legend_title']}</div>
+    <div class="legend-row">
+        <span class="legend-chip legend-low">{T['low']}</span>
+        <span class="legend-chip legend-mid">{T['mid']}</span>
+        <span class="legend-chip legend-high">{T['high']}</span>
+        <span class="legend-chip legend-critical">{T['critical']}</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown(f"**{T['dev_stack']}**")
+    for item in [T["dev_stack_ensemble"], T["dev_stack_feature_eng"], T["badge_domain_analysis"],
+                 T["badge_explainable_ai"], T["dev_stack_risk_boost"], T["dev_stack_scam_scenarios"]]:
+        st.markdown(f"• {item}")
+
+st.markdown(
+    f'<footer class="footer"><div class="footer-brand">{icon("shield-check")}AI Fraud Detector</div>'
+    f'<p class="footer-disclaimer">{T["disclaimer"]}</p>'
+    f'<div>{T["footer"]} · {datetime.now().year}</div></footer>',
+    unsafe_allow_html=True,
+)

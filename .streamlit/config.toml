@@ -23,13 +23,34 @@ toolbarMode = "minimal"
 
 [theme]
 base = "light"
-# Matches --clr-cobalt in app.py's own CSS palette (:root, ~line 2668) so
-# native widgets Streamlit still styles itself (e.g. the threshold slider,
-# checkboxes/radios outside the sidebar's custom dark theme) share the same
-# blue as the rest of the app's navy/cobalt/teal brand gradient, instead of
-# a similar-but-not-quite-matching stock blue.
-primaryColor = "#0369a1"
-backgroundColor = "#f8fafc"
-secondaryBackgroundColor = "#e6f3fb"
-textColor = "#0f172a"
-font = "sans serif"
+# "Calm guardian" palette - mirrors the :root tokens in app.py's style block
+# (see design-system/ai-fraud-detector/MASTER.md), so the widgets Streamlit
+# still styles itself (slider, radios, alerts, tabs, focus borders) match it.
+# One accent (indigo) for primary actions, focus and selected states; risk
+# hues are reserved for verdicts.
+primaryColor = "#4338CA"
+backgroundColor = "#F6F4EF"
+secondaryBackgroundColor = "#EFECE5"
+textColor = "#17171A"
+linkColor = "#4338CA"
+borderColor = "#E2DED5"
+showWidgetBorder = true
+baseRadius = "12px"
+buttonRadius = "12px"
+baseFontSize = 17
+# Golos Text covers Kazakh (ә ғ қ ң ө ұ ү һ і) and Russian Cyrillic.
+font = "Golos Text:https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap, sans-serif"
+greenColor = "#15803D"
+greenBackgroundColor = "#ECFDF3"
+orangeColor = "#B45309"
+orangeBackgroundColor = "#FFF7E6"
+yellowColor = "#B45309"
+yellowBackgroundColor = "#FFF7E6"
+redColor = "#B91C1C"
+redBackgroundColor = "#FEF2F2"
+blueColor = "#4338CA"
+blueBackgroundColor = "#EEF0FF"
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F4EF"
