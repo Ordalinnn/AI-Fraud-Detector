@@ -2622,7 +2622,7 @@ def verdict_level(prob, threshold=0.5):
 
 
 def risk_score_100(prob):
-    """The risk as a whole number "out of 100" for people (never 100: no
+    """The risk as a whole percentage for people (never 100%: no
     model is certain). Every percentage on the page is a whole number;
     fraud_logic.risk_percent() keeps the 1-decimal form for the browser
     extension only."""
@@ -3634,7 +3634,7 @@ _TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Level": "col_le
 
 def _people_table(df):
     """Display copy of a history/batch table: headers in the visitor's
-    language and the risk as a whole number out of 100 (as in the verdict).
+    language and the risk as a whole percentage (as in the verdict).
     The stored rows and the CSV downloads keep their original keys/values."""
     out = df.copy()
     if "Risk %" in out.columns:
@@ -4073,7 +4073,7 @@ if mode != "batch" and "last_result" in st.session_state:
 # =========================
 # MY CHECKS (history) - its own section below the result, shown before the
 # first check too (friendly empty state). A compact list that fits a phone:
-# verdict word + "N/100", short time, the start of the text; newest first.
+# verdict word + "N%", short time, the start of the text; newest first.
 # The stored rows keep their keys (CSV download = everything, unchanged).
 # =========================
 HISTORY_SHOWN = 20
@@ -4093,7 +4093,7 @@ def _history_item(e):
         word, ico = T[VERDICT_BY_LEVEL[lvl][2]], VERDICT_BY_LEVEL[lvl][3]
     else:
         word, ico, lvl = str(e.get("Verdict", "")), "search", "none"
-    score = f"{int(min(99, round(risk)))}/100" if risk is not None else ""
+    score = f"{int(min(99, round(risk)))}%" if risk is not None else ""
     raw_time = str(e.get("Time", ""))
     try:
         when = datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S").strftime("%d.%m %H:%M")
