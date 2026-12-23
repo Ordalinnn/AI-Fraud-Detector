@@ -2,7 +2,7 @@
 // line-by-line the same as fraud_logic.py on the site.
 //
 // extractFeatures() is the feature vector the site's LR/RF/GB models read;
-// tests/ensemble.test.js checks it against Python on ~4,500 texts, so
+// tests/ensemble.test.js checks it against Python on 5,000+ texts, so
 // ensemble.js (the site's full model) gets exactly the site's inputs.
 // heuristicBaseScore()/lrScore() below are only the fallback for the
 // unlikely case that ensemble_model.json cannot be loaded.
@@ -16,6 +16,12 @@ const normalizeForRules = (typeof self !== "undefined" && self.normalizeText)
   || (typeof require === "function" ? require("./normalize.js").normalizeText : (t) => t);
 const isDisguisedText = (typeof self !== "undefined" && self.isDisguised)
   || (typeof require === "function" ? require("./normalize.js").isDisguised : () => false);
+// Russian or Kazakh written in Latin letters back in Cyrillic, after the
+// clean-up above - same step as the web app (translit.py,
+// fraud_logic.prepare_text). The rule features, the code-SMS check and the
+// warning check all read the converted text, as on the site.
+const detransliterate = (typeof self !== "undefined" && self.detransliterate)
+  || (typeof require === "function" ? require("./normalize.js").detransliterate : (t) => t);
 
 const WORD_LISTS = {
   urgent: [
@@ -87,7 +93,7 @@ const WORD_LISTS = {
   ],
   suspiciousZones: [".xyz", ".top", ".click", ".site", ".online", ".live", ".info", ".icu"],
   knownBrands: [
-    "kaspi.kz", "halykbank.kz", "sberbank.kz", "sberbank.ru",
+    "kaspi.kz", "halykbank.kz", "forte.kz", "sberbank.kz", "sberbank.ru",
     "tinkoff.ru", "vtb.ru", "egov.kz", "kazpost.kz", "dhl.com",
     "paypal.com", "amazon.com", "apple.com", "google.com", "microsoft.com",
     "instagram.com", "whatsapp.com", "facebook.com", "netflix.com",
@@ -240,7 +246,17 @@ function extractBareDomains(textLower, urls) {
 }
 
 function getDomain(url) {
-  return url.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+  // The port and trailing-punctuation strip matters for detection, not just
+  // display: a link that ends a sentence ("...secure-login.xyz.") or carries
+  // an explicit port used to keep the "." / ":8443" in the domain, so the
+  // suspicious-TLD check (an endsWith test for .xyz/.top/.icu) silently
+  // stopped firing. Mirrors fraud_logic.get_domain().
+  return url
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .split("/")[0]
+    .split(":")[0]
+    .replace(/[.,;:!?)"'\u00bb\u201d]+$/, "");
 }
 
 function brandImpersonation(domain) {
@@ -304,7 +320,7 @@ function extractFeatures(text) {
   // Everything is counted in the de-disguised text EXCEPT links/domains,
   // which come from the original, so "kаspi.kz" with a Cyrillic "а" is
   // still flagged as a look-alike domain.
-  const norm = normalizeForRules(text);
+  const norm = detransliterate(normalizeForRules(text));
   const normLower = norm.toLowerCase();
   const urls = extractUrls(textLower);
   const bareDomains = extractBareDomains(textLower, urls);
@@ -457,6 +473,79 @@ function ruleBoost(f) {
   return Math.min(boost, 0.30);
 }
 
+// Genuine bank one-time-code notifications warn the user NOT to share the
+// code; scams that imitate that shape either ask for the code or add an
+// exception ("except the employee who calls you"). Mirrors
+// fraud_logic.is_code_notification() in the web app.
+const CODE_WORD = /код|парол|құпия\s+сөз|\botp\b|one[- ]time|verification\s+code|\bpin\b/iu;
+const CODE_DIGITS = /(?:^|\D)\d{4,8}(?!\d)/u;
+const CODE_DO_NOT_SHARE = /не\s+(сообщайте|передавайте|диктуйте|называйте|отправляйте|присылайте)|никому\s+не|\b(do not|don'?t|never)\s+(share|give|tell|send|forward|reveal|disclose)\b|(бермеңіз|жібермеңіз|айтпаңыз|бөліспеңіз|хабарламаңыз)/iu;
+const CODE_REQUEST = /(сообщите|передайте|продиктуйте|назовите|отправьте|пришлите|введите|скажите)\s+(мне\s+|нам\s+)?(его\s+|этот\s+|свой\s+|ваш\s+)?(код|парол|смс|цифр|пин)|\b(send|give|tell|share|provide|read|forward)\s+(me\s+|us\s+)?(the\s+|your\s+|this\s+)?(code|password|otp|pin)\b|(айтыңыз|жіберіңіз|беріңіз)\s+.{0,25}(код|құпия|пин)|(код|құпия|пин)[\s\S]{0,80}(айтыңыз|жіберіңіз|беріңіз)/iu;
+const CODE_EXCEPTION = /кроме|\bexcept\b|басқа|за\s+исключением/iu;
+// Below the 0.5 verdict line, so a real notification is shown as safe; the
+// score and reasons stay visible instead of being suppressed.
+const CODE_NOTIFICATION_CAP = 0.35;
+
+// Mirrors fraud_logic._code_message_is_plain(): a real code SMS says nothing
+// else - the code, what it is for, "do not share it, even with bank staff",
+// how long it is valid, the bank's name. A scam of the same shape has to
+// point the reader somewhere (an employee who will call, a chat, a link, a
+// phone number, "only to our specialist", "reply with the code"), and such
+// scams used to pass as genuine notifications (data/bank/code_sms_check.csv).
+const CODE_MAX_LENGTH = 200;
+const CODE_PERSON = /сотрудник|оператор|специалист|консультант|менеджер|безопасност|следовател|звон|свяж|(^|[^а-яе])(чат|бот)([^а-яе]|$)|whatsapp|telegram|вотсап|ватсап|телеграм|@|қызметкер|маман|қоңырау|хабарлас|байланыс|agent|operator|officer|employee|staff|support|call/u;
+const CODE_CLAUSE_DENIES = /(^|[^а-яе])(не|ни|даже|никогда|никому)([^а-яе]|$)|тіпті|ешқашан|ешкім|сұрамай|(^|[^a-z])(not|never|even|no one|nobody)([^a-z]|$)|n't/u;
+const CODE_CLAUSE_SPLIT = /[.!?;:,\n—–]+|\s-\s/u;
+const CODE_RU_IMPERATIVE = /(^|[^а-яе])([а-яе]{3,}(ите|йте|ьте))(?=[^а-яе]|$)/gu;
+const CODE_OK_IMPERATIVES = new Set(["игнорируйте", "проигнорируйте", "сайте", "сохраните"]);
+const CODE_NEGATED_BEFORE = /не\s+$/u;
+const CODE_OTHER_REQUEST = /(^|[^а-яе])(скажи|назови|продиктуй|отправь|перешли|скинь|ответь)([^а-яе]|$)|айтыңыз|жіберіңіз|беріңіз|айтасыз|жібересіз|бересіз|жазыңыз|хабарласыңыз|енгізіңіз/u;
+const CODE_EN_REQUEST = /(^|[^a-z])(reply|send it|tell it|give it|read it|forward it|share it|call us|call back)(?=[^a-z]|$)/gu;
+const CODE_EN_NEGATED_BEFORE = /(not|n't|never)\s+$/u;
+const CODE_PHONE = /\+\d[\d\s\-()]{9,}|(^|[^\d])8[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}/u;
+const CODE_DOMAIN = /(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?![a-z0-9\-])/gu;
+const OFFICIAL_SMS_DOMAINS = WORD_LISTS.knownBrands.concat(["homebank.kz", "bcc.kz", "jusan.kz", "berekebank.kz", "freedombank.kz", "bankrbk.kz", "altynbank.kz", "homecredit.kz", "1414.kz", "gov.kz"]);
+
+function codeMessageIsPlain(text) {
+  const t = text.toLowerCase().replace(/ё/g, "е");
+  if ([...t].length > CODE_MAX_LENGTH) return false;  // code points, like Python's len()
+  for (const clause of t.split(CODE_CLAUSE_SPLIT)) {
+    if (CODE_PERSON.test(clause) && !CODE_CLAUSE_DENIES.test(clause)) return false;
+  }
+  for (const m of t.matchAll(CODE_RU_IMPERATIVE)) {
+    if (!CODE_OK_IMPERATIVES.has(m[2]) && !CODE_NEGATED_BEFORE.test(t.slice(0, m.index + m[1].length))) return false;
+  }
+  for (const m of t.matchAll(CODE_EN_REQUEST)) {
+    if (!CODE_EN_NEGATED_BEFORE.test(t.slice(0, m.index + m[1].length))) return false;
+  }
+  if (CODE_OTHER_REQUEST.test(t) || CODE_PHONE.test(t)) return false;
+  for (const m of t.matchAll(CODE_DOMAIN)) {
+    const d = m[2];
+    if (!OFFICIAL_SMS_DOMAINS.some((b) => d === b || d.endsWith("." + b))) return false;
+  }
+  return true;
+}
+
+function isCodeNotification(text) {
+  const t = detransliterate(normalizeForRules(String(text == null ? "" : text)));
+  return CODE_WORD.test(t) && CODE_DIGITS.test(t) && CODE_DO_NOT_SHARE.test(t)
+    && !CODE_REQUEST.test(t) && !CODE_EXCEPTION.test(t) && codeMessageIsPlain(t);
+}
+
+// Mirrors fraud_logic.has_warning_language(): the message names fraud and
+// advises NOT to do something ("МВД предупреждает: никому не сообщайте код").
+// Genuine police / bank / school warnings and scams that open the same way
+// both match - no rule tells them apart reliably - so this only adds a note
+// with the test that does (a real warning asks for nothing) and never
+// changes the score. See reports/warnings/REPORT_RU.md.
+const WARN_MARKER = /мошенни|алаяқ|аферист|предупрежда|напомина|ескерт|бдительн|сақ\s+болыңыз|осторожн|scam|fraudster|warn/u;
+const WARN_ADVICE = /никогда\s+не|никому\s+не|не\s+(звонит|звоним|звонят|просит|просим|просят|запрашива|требу)|не\s+(сообщайте|передавайте|называйте|диктуйте|переводите|переходите|открывайте|устанавливайте|отправляйте|перечисляйте|оформляйте|давайте|верьте|оплачивайте|вводите|скачивайте|делитесь|сканируйте|отвечайте)|ешқашан|айтпаңыз|бермеңіз|аудармаңыз|ашпаңыз|өтпеңіз|орнатпаңыз|жібермеңіз|бөліспеңіз|сенбеңіз|(never|do not|don'?t)\s+(share|give|tell|send|click|transfer|open|install|ask|pay)/u;
+
+function hasWarningLanguage(text) {
+  const t = detransliterate(normalizeForRules(String(text == null ? "" : text))).toLowerCase().replace(/ё/g, "е");
+  return WARN_MARKER.test(t) && WARN_ADVICE.test(t);
+}
+
 // Reason keys, in display order. popup.js/background.js resolve each to
 // the current UI language's text via I18N.strings(lang).reasonLabels.
 // wordCount/textLength/avgWordLength are deliberately excluded (mirrors
@@ -511,6 +600,17 @@ function riskStyle(prob) {
   return { levelKey: "critical", cssClass: "risk-critical", emoji: "🔴" };
 }
 
+// Which i18n advice goes under the verdict. It follows the coloured level, so
+// a yellow "Suspicious" badge never sits above "nothing found": adviceBad for
+// high/critical, adviceMid for the suspicious band, adviceGood for a low
+// score. None of the three calls a message safe. Mirrors
+// fraud_logic.advice_key() in the Python app.
+function adviceKeyFor(levelKey) {
+  if (levelKey === "low") return "adviceGood";
+  if (levelKey === "mid") return "adviceMid";
+  return "adviceBad";
+}
+
 // The risk percentage as text, exactly as the site shows it
 // (fraud_logic.risk_percent: one decimal, Python's round-half-even, at most
 // 99.9 - no model is that certain).
@@ -544,10 +644,16 @@ function analyzeText(text, scorer) {
     const base = (1 - LR_BLEND_WEIGHT) * heuristicBaseScore(f) + LR_BLEND_WEIGHT * lrScore(f);
     prob = Math.min(0.99, base + ruleBoost(f));
   }
+  // A real one-time-code notification is not a scam: cap it below the verdict
+  // line. Only ever lowers the score, so nothing flagged before goes quiet.
+  const codeNotification = isCodeNotification(text);
+  if (codeNotification) prob = Math.min(prob, CODE_NOTIFICATION_CAP);
   const style = riskStyle(prob);
   const reasons = explain(f);
   // Disguised text ("к0д", Latin look-alikes, invisible characters) is a
   // warning sign of its own - shown first; not a model input.
+  const warningLanguage = hasWarningLanguage(text);
+  if (warningLanguage && !codeNotification) reasons.unshift("warningLanguage");
   if (isDisguisedText(text)) reasons.unshift("disguised");
   const domainInfo = f.domains.map((d) => ({ domain: d, flags: domainFlags(d) }));
   return {
@@ -555,11 +661,14 @@ function analyzeText(text, scorer) {
     pct: riskPercent(prob),
     isFraud: prob >= 0.5,
     ...style,
+    adviceKey: adviceKeyFor(style.levelKey),
     reasons,
     domainInfo,
     modelWords,
     scores,
-    engine
+    engine,
+    codeNotification,
+    warningLanguage
   };
 }
 
@@ -576,7 +685,7 @@ if (typeof self !== "undefined") {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     analyzeText, extractFeatures, lrScore, heuristicBaseScore, ruleBoost, riskPercent, pySplit, countDigits, pyRound2,
-    brandImpersonation, domainFlags, getDomain, levenshtein, riskStyle,
-    extractUrls, extractBareDomains, LR_FEATURE_ORDER
+    brandImpersonation, domainFlags, getDomain, levenshtein, riskStyle, adviceKeyFor,
+    extractUrls, extractBareDomains, LR_FEATURE_ORDER, isCodeNotification, hasWarningLanguage
   };
 }

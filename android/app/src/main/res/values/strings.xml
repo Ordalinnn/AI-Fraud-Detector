@@ -3,8 +3,12 @@
     <string name="app_name">AI Fraud Detector</string>
     <string name="subtitle">Проверяет входящие сообщения на мошенничество прямо на телефоне.</string>
     <string name="status_on">✅ Защита включена</string>
+    <string name="hidden_messages">Некоторые сообщения Android может скрыть от приложений, чаще всего те, где есть код из цифр. Если сообщение подозрительное, а предупреждения не было, вставьте его в поле проверки ниже.</string>
     <string name="status_off">❌ Нужен доступ к уведомлениям</string>
     <string name="btn_grant_access">Разрешить доступ к уведомлениям</string>
+    <!-- Quoted names: Android's own, from its Settings app (Android 13–15). -->
+    <string name="restricted_hint">Телефон пишет «Настройки с ограниченным доступом» или «Доступ запрещен»? Так Android защищает от приложений не из магазина. Откройте сведения о приложении, нажмите ⋮ справа вверху, затем «Разрешить доступ к настройкам», и включите доступ ещё раз.\n\n⚠️ Никогда не делайте этого по просьбе незнакомого человека: так мошенники получают доступ к телефону.</string>
+    <string name="btn_app_info">Сведения о приложении</string>
     <string name="status_notif_blocked">Приложению запрещено показывать уведомления — предупреждения не будут видны.</string>
     <string name="btn_allow_notifications">Разрешить уведомления</string>
     <string name="battery_title">Чтобы телефон не отключал проверку в фоне, разрешите приложению работать без ограничений батареи.</string>
@@ -12,8 +16,8 @@
     <string name="btn_demo">Показать пример предупреждения</string>
     <string name="sensitivity_title">Чувствительность</string>
     <string name="sens_high">Высокая — больше предупреждений, чаще ложные</string>
-    <string name="sens_normal" formatted="false">Обычная — ловит ~93% мошенничества, ~1 ложное на 100 обычных сообщений</string>
-    <string name="sens_low">Только явные — ~2 ложных на 1000, но пропускает больше</string>
+    <string name="sens_normal" formatted="false">Обычная — в тестах ловит ~95% мошенничества, ~4 ложных на 1000 обычных SMS</string>
+    <string name="sens_low" formatted="false">Только явные — в тестах ловит ~83%, ~2 ложных на 1000</string>
     <string name="apps_title">Какие приложения проверять</string>
     <string name="app_group_other">Другие мессенджеры (Viber, Instagram, Messenger, Signal, imo)</string>
     <string name="manual_title">Проверить текст вручную</string>
@@ -23,6 +27,8 @@
     <string name="verdict_fraud">похоже на мошенничество</string>
     <string name="verdict_safe">признаков мошенничества мало</string>
     <string name="words_label">Подозрительные слова:</string>
+    <string name="note_code_notification">Похоже на настоящее уведомление банка: в нём одноразовый код и просьба никому его не сообщать. Код никому не передавайте — настоящий банк никогда не спрашивает его по телефону или в чате.</string>
+    <string name="note_warning_language">Похоже на предупреждение о мошенниках. Мошенники начинают сообщения так же: если оно что-то просит (деньги, код, ссылку, приложение, звонок) — это обман; если ничего не просит — обычное предупреждение.</string>
     <string name="alerts_title">Последние предупреждения</string>
     <string name="alerts_empty">Пока предупреждений не было.</string>
     <string name="btn_clear">Очистить список</string>

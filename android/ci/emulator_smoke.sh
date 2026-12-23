@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Real-Android smoke test, run inside the CI emulator:
-# install the APK, grant notification access, send a scam SMS to the
-# emulator and check that our app posts a fraud warning for it.
+# install the APK, grant notification access, check that the app runs its
+# full model there (not the light fallback of Scorer.kt), send a scam SMS in
+# Russian and one in Latin letters and check that our app warns about both.
+# Then stop the app, as phones do, and check a scam SMS that came meanwhile.
+# Then get the notification access the way people who install from a file do.
 set -u
 APK=${1:-AI-Fraud-Detector.apk}
 PKG=kz.aifrauddetector
@@ -15,12 +18,24 @@ adb shell am start -W -n $PKG/.MainActivity
 sleep 6
 adb exec-out screencap -p > "$OUT/1_main_screen.png"
 
-# The system binds the listener asynchronously after allow_listener; an SMS
-# that arrives before that is never seen (this made the check flaky).
+# The system binds the listener asynchronously after allow_listener; until
+# then the app sees no SMS (this made the check flaky).
 for i in $(seq 1 30); do
-  adb shell dumpsys notification | grep -A40 "Live notification listeners" | grep -q "$PKG" && break
+  adb shell dumpsys notification | sed -n '/Live notification listeners/,/Snoozed notification listeners/p' | grep -q "$PKG" && break
   sleep 1
 done
+
+# The app logs which model it loaded. A real Android has its own regex engine
+# and memory limit, so only this run shows that the full model works on one.
+model=""
+for i in $(seq 1 30); do
+  model=$(adb logcat -d -s Scorer | grep -o "model: .*" | tail -1 | tr -d '\r')
+  [ -n "$model" ] && break
+  sleep 1
+done
+
+# Different notifications of ours (key = user|package|id|...), in a dump
+ours_in() { grep -o "0|$PKG|[-0-9]*|" "$1" | sort -u | wc -l; }
 
 SCAM="Срочно! Ваша карта Kaspi заблокирована. Назовите код из SMS сотруднику службы безопасности или перейдите по ссылке http://kaspi-secure.xyz"
 # A scam SMS and an ordinary one, delivered to the emulator's SMS app.
@@ -33,6 +48,16 @@ for i in $(seq 1 30); do
   sleep 1
 done
 
+# The light model does not catch this one (0.11), the full model does (0.99+).
+LATIN="Vasha karta zablokirovana, srochno soobshchite kod iz SMS"
+adb emu sms send 7005550101 "$LATIN"
+for i in $(seq 1 30); do
+  adb shell dumpsys notification --noredact > "$OUT/now.txt"
+  [ "$(ours_in "$OUT/now.txt")" -ge 2 ] && break
+  sleep 1
+done
+rm -f "$OUT/now.txt"
+
 adb shell cmd statusbar expand-notifications
 sleep 3
 adb exec-out screencap -p > "$OUT/2_notifications.png"
@@ -41,7 +66,7 @@ adb shell cmd statusbar collapse
 adb shell dumpsys notification --noredact > "$OUT/notifications.txt"
 adb logcat -d > "$OUT/logcat.txt"
 
-ours=$(grep -c "pkg=$PKG" "$OUT/notifications.txt" || true)
+ours=$(ours_in "$OUT/notifications.txt")
 sms_pkgs=$(grep -oE "pkg=com\.(google\.android\.apps\.messaging|android\.messaging|android\.mms)" "$OUT/notifications.txt" | sort -u | tr '\n' ' ')
 echo "::notice title=emulator::SMS app notifications from: ${sms_pkgs:-none}; notifications from our app: $ours"
 if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "$PKG"; then
@@ -49,6 +74,17 @@ if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && grep -A3 "FATAL EXCEPTION" "$O
   exit 1
 fi
 grep -E "FraudWatcher" "$OUT/logcat.txt" | head -5 | sed 's/^/::warning title=watcher log::/'
+case "$model" in
+  "model: full"*) echo "::notice title=emulator::$model"
+     # A message that arrives while the model loads waits for it. It took 11 s
+     # when the app read the model as JSON (now ModelFile.kt), 2.7 s in a
+     # debug build and 0.2 s in a release one.
+     ms=$(echo "$model" | grep -oE "[0-9]+ ms" | grep -oE "[0-9]+")
+     if [ "${ms:-0}" -gt 1000 ]; then echo "::warning title=emulator::the model took $ms ms to load"; fi ;;
+  *) echo "::error title=emulator::the app does not run its full model: ${model:-no log line}"
+     grep -A8 "Scorer *:" "$OUT/logcat.txt" | head -12 | sed 's/^/::error title=model log::/'
+     exit 1 ;;
+esac
 if [ -z "$sms_pkgs" ]; then
   echo "::warning title=emulator::the emulator's SMS app posted no notification - can't check the end-to-end path here"
   exit 0
@@ -57,4 +93,109 @@ if [ "$ours" -lt 1 ]; then
   echo "::error title=emulator::scam SMS arrived but no fraud warning was posted"
   exit 1
 fi
-echo "::notice title=emulator::end-to-end OK: scam SMS -> fraud warning"
+if [ "$ours" -lt 2 ]; then
+  if grep -q "Vasha karta" "$OUT/notifications.txt"; then
+    echo "::error title=emulator::the scam SMS in Latin letters arrived but got no fraud warning"
+    exit 1
+  fi
+  echo "::warning title=emulator::the emulator did not show the SMS in Latin letters - that step was not checked here"
+fi
+echo "::notice title=emulator::end-to-end OK: scam SMS -> fraud warning ($ours warnings)"
+
+# --- The phone stops the app ---
+# Android connects it again later. The SMS that came in between is still in the
+# notification shade, and the app must check it there.
+adb shell su 0 kill -9 "$(adb shell pidof $PKG | tr -d '\r')"
+adb emu sms send 7005550102 "Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+for i in $(seq 1 60); do
+  adb shell dumpsys notification --noredact > "$OUT/now.txt"
+  now=$(ours_in "$OUT/now.txt")
+  [ "$now" -gt "$ours" ] && break
+  sleep 1
+done
+rm -f "$OUT/now.txt"
+if [ "$now" -le "$ours" ]; then
+  echo "::error title=emulator::the app was stopped, a scam SMS came, and there was no warning once it was back"
+  exit 1
+fi
+echo "::notice title=emulator::the app was stopped, a scam SMS came: it warned once it was back"
+
+# --- For people who install the APK from a file ---
+# Android 13+ refuses such an app the notification access until they allow it
+# in the app info; the hint on our main screen (restricted_hint) says how.
+# Follow that hint in Russian and in Kazakh, tapping by the words on the
+# screen. The names it quotes must be the ones Android shows. Getting lost is
+# only a warning: a new Android can change its words.
+export LC_ALL=C.UTF-8 # grep -i must know Cyrillic: Android shows buttons in capitals
+# Android's own screens; since version 15 the refusal belongs to the second app
+ANDROID="com.android.settings|com.google.android.permissioncontroller"
+
+# Find where a screen of the app $1 says $2 (x, y). A new screen can take
+# seconds to open, and then the thing may be further down.
+look_for() {
+  local app=$1 try x1 y1 x2 y2
+  at=$2
+  for try in 1 2 3 4 5 6 7; do
+    sleep 1
+    adb shell rm -f /sdcard/ui.xml # a failed dump must not leave the old screen
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    read -r x1 y1 x2 y2 < <(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -E "package=\"($app)\"" |
+      grep -iE "(text|content-desc)=\"($at)\"" | head -1 |
+      grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
+    if [ -n "$y2" ] && [ $(((y1 + y2) / 2)) -lt 590 ]; then # lower is the navigation bar
+      x=$(((x1 + x2) / 2)) y=$(((y1 + y2) / 2))
+      return 0
+    fi
+    if [ -n "$y2" ] || [ $try -ge 3 ]; then adb shell input swipe 160 450 160 200; fi
+  done
+  return 1
+}
+tap() { look_for "$1" "$2" && echo "tap '$2'" && adb shell input tap $x $y; }
+# clear-task closes Android's settings, which open on top of our screen, and
+# opens ours anew, from the top
+our_screen() { adb shell am start -W --activity-clear-task -n $PKG/.MainActivity > /dev/null; }
+screenshot() { sleep 1; adb exec-out screencap -p > "$OUT/$1.png"; }
+# Wait until the access is $1: on or off. Android saves it a bit later. An
+# emulator that has stopped answering is neither.
+access_is() {
+  at="access is $1"
+  local try state
+  for try in $(seq 1 20); do
+    state=$(adb shell "settings get secure enabled_notification_listeners; echo answered")
+    case "$1 $state" in
+      on*$PKG/*) return 0 ;;
+      off*$PKG/*) ;;
+      off*answered*) return 0 ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+
+# $1: language; $2: folder with our texts in it; then what Android 14 calls
+# the switch, "OK" (on 16 "Close"), the three dots and "Allow"
+follow_hint() {
+  local lang=$1 texts=android/app/src/main/res/$2/strings.xml switch=$3 ok=$4 dots=$5 allow=$6
+  ours() { sed -n "s/.*<string name=\"$1\">\(.*\)<\/string>.*/\1/p" $texts; }
+  quoted() { ours restricted_hint | grep -oP '«\K[^»]+' | sed -n "$1p"; }
+  turn_access_on() { our_screen; tap $PKG "$(ours btn_grant_access)" && tap "$ANDROID" "AI Fraud Detector" && tap "$ANDROID" "$switch"; }
+  walk() {
+    adb shell cmd notification disallow_listener $PKG/$PKG.NotificationWatcher
+    adb shell appops set $PKG ACCESS_RESTRICTED_SETTINGS deny # as after an install from a file
+    access_is off && turn_access_on && look_for "$ANDROID" "$(quoted 1)|$(quoted 2)" && tap "$ANDROID" "$ok" && # refused
+      our_screen && screenshot 3_hint_$lang &&
+      tap $PKG "$(ours btn_app_info)" && tap "$ANDROID" "$dots" && screenshot 4_menu_$lang &&
+      tap "$ANDROID" "$(quoted 3)" && turn_access_on && tap "$ANDROID" "$allow" && access_is on
+  }
+
+  timeout 60 adb wait-for-device
+  for app in $PKG ${ANDROID//|/ }; do adb shell cmd locale set-app-locales $app --locales $lang; done
+  if walk || walk; then # a tap can be lost while a screen is still loading
+    echo "::notice title=emulator::the hint for an APK installed from a file works ($lang): refused -> App info -> Allow restricted settings -> access is on"
+  else
+    seen=$(adb shell cat /sdcard/ui.xml | grep -oE '(text|content-desc)="[^"]+"' | cut -d'"' -f2 | tr '\n' '|' | cut -c1-400)
+    echo "::warning title=emulator::the hint for an APK installed from a file ($lang): got lost at '$at'; on the screen: $seen"
+  fi
+}
+follow_hint ru values "Доступ к уведомлениям" "ОК|Закрыть" "Ещё" "Разрешить"
+follow_hint kk values-kk "Хабарландыруларды пайдалануға рұқсат беру" "Жарайды|Жабу" "Басқа опциялар" "Рұқсат ету"

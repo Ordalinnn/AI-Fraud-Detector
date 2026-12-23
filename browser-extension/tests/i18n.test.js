@@ -64,3 +64,13 @@ test("every language has the loanCount/voteLinkCount reasonLabels for the WhatsA
     }
   }
 });
+
+test("every language has the three advice texts and none calls a message safe", () => {
+  for (const lang of Object.keys(TRANSLATIONS)) {
+    for (const key of ["adviceBad", "adviceMid", "adviceGood"]) {
+      const text = TRANSLATIONS[lang][key];
+      assert.ok(text && text.length > 20, `${lang}.${key} is missing`);
+      assert.doesNotMatch(text, /безопасн|қауіпсіз|\bsafe\b/i, `${lang}.${key} says "safe"`);
+    }
+  }
+});

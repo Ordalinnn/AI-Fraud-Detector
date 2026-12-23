@@ -1,0 +1,350 @@
+{
+  "settings": {
+    "high": 0.35,
+    "normal": 0.5,
+    "obvious": 0.8
+  },
+  "training_fingerprint": "3a73733d3b2e255a",
+  "sets": {
+    "jury": {
+      "scams": 130,
+      "ordinary": 152,
+      "high": {
+        "A": {
+          "caught": 122,
+          "false_alarms": 14
+        },
+        "B": {
+          "caught": 124,
+          "false_alarms": 9
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 119,
+          "false_alarms": 6
+        },
+        "B": {
+          "caught": 123,
+          "false_alarms": 7
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 81,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 108,
+          "false_alarms": 2
+        }
+      }
+    },
+    "sms": {
+      "scams": 332,
+      "ordinary": 2242,
+      "high": {
+        "A": {
+          "caught": 312,
+          "false_alarms": 83
+        },
+        "B": {
+          "caught": 298,
+          "false_alarms": 16
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 292,
+          "false_alarms": 28
+        },
+        "B": {
+          "caught": 290,
+          "false_alarms": 8
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 233,
+          "false_alarms": 5
+        },
+        "B": {
+          "caught": 279,
+          "false_alarms": 4
+        }
+      }
+    },
+    "bank": {
+      "scams": 21,
+      "ordinary": 31,
+      "high": {
+        "A": {
+          "caught": 21,
+          "false_alarms": 5
+        },
+        "B": {
+          "caught": 21,
+          "false_alarms": 1
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 21,
+          "false_alarms": 5
+        },
+        "B": {
+          "caught": 21,
+          "false_alarms": 0
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 18,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 21,
+          "false_alarms": 0
+        }
+      }
+    },
+    "kz_schemes": {
+      "scams": 30,
+      "ordinary": 29,
+      "high": {
+        "A": {
+          "caught": 29,
+          "false_alarms": 2
+        },
+        "B": {
+          "caught": 30,
+          "false_alarms": 0
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 29,
+          "false_alarms": 1
+        },
+        "B": {
+          "caught": 30,
+          "false_alarms": 0
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 23,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 29,
+          "false_alarms": 0
+        }
+      }
+    },
+    "family": {
+      "scams": 24,
+      "ordinary": 42,
+      "high": {
+        "A": {
+          "caught": 24,
+          "false_alarms": 2
+        },
+        "B": {
+          "caught": 24,
+          "false_alarms": 0
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 24,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 24,
+          "false_alarms": 0
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 24,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 24,
+          "false_alarms": 0
+        }
+      }
+    },
+    "remote_access": {
+      "scams": 28,
+      "ordinary": 28,
+      "high": {
+        "A": {
+          "caught": 25,
+          "false_alarms": 9
+        },
+        "B": {
+          "caught": 24,
+          "false_alarms": 5
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 21,
+          "false_alarms": 4
+        },
+        "B": {
+          "caught": 22,
+          "false_alarms": 3
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 15,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 18,
+          "false_alarms": 0
+        }
+      }
+    },
+    "news": {
+      "scams": 28,
+      "ordinary": 2,
+      "high": {
+        "A": {
+          "caught": 25,
+          "false_alarms": 1
+        },
+        "B": {
+          "caught": 22,
+          "false_alarms": 1
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 20,
+          "false_alarms": 1
+        },
+        "B": {
+          "caught": 21,
+          "false_alarms": 0
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 12,
+          "false_alarms": 1
+        },
+        "B": {
+          "caught": 15,
+          "false_alarms": 0
+        }
+      }
+    },
+    "code_sms": {
+      "scams": 24,
+      "ordinary": 18,
+      "high": {
+        "A": {
+          "caught": 24,
+          "false_alarms": 5
+        },
+        "B": {
+          "caught": 24,
+          "false_alarms": 0
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 23,
+          "false_alarms": 2
+        },
+        "B": {
+          "caught": 23,
+          "false_alarms": 0
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 12,
+          "false_alarms": 0
+        },
+        "B": {
+          "caught": 21,
+          "false_alarms": 0
+        }
+      }
+    },
+    "warnings": {
+      "scams": 0,
+      "ordinary": 58,
+      "high": {
+        "A": {
+          "caught": 0,
+          "false_alarms": 48
+        },
+        "B": {
+          "caught": 0,
+          "false_alarms": 50
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 0,
+          "false_alarms": 40
+        },
+        "B": {
+          "caught": 0,
+          "false_alarms": 47
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 0,
+          "false_alarms": 17
+        },
+        "B": {
+          "caught": 0,
+          "false_alarms": 39
+        }
+      }
+    },
+    "latin": {
+      "scams": 602,
+      "ordinary": 761,
+      "high": {
+        "A": {
+          "caught": 271,
+          "false_alarms": 70
+        },
+        "B": {
+          "caught": 561,
+          "false_alarms": 44
+        }
+      },
+      "normal": {
+        "A": {
+          "caught": 169,
+          "false_alarms": 18
+        },
+        "B": {
+          "caught": 547,
+          "false_alarms": 28
+        }
+      },
+      "obvious": {
+        "A": {
+          "caught": 58,
+          "false_alarms": 1
+        },
+        "B": {
+          "caught": 495,
+          "false_alarms": 5
+        }
+      }
+    }
+  }
+}

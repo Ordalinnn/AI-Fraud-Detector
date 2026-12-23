@@ -15,8 +15,15 @@ class Store(context: Context) {
     fun isGroupEnabled(group: String): Boolean = prefs.getBoolean("group_$group", true)
     fun setGroupEnabled(group: String, on: Boolean) { prefs.edit().putBoolean("group_$group", on).apply() }
 
+    /** When the newest message notification we have checked was posted. */
+    var checkedUntil: Long
+        get() = prefs.getLong("checked_until", 0)
+        set(v) { prefs.edit().putLong("checked_until", v).apply() }
+
     data class Alert(val id: Int, val time: Long, val app: String, val text: String,
-                     val probability: Double, val words: List<String>)
+                     val probability: Double, val words: List<String>,
+                     /** Reads like an anti-fraud warning: shown with a note. */
+                     val warningLanguage: Boolean = false)
 
     @Synchronized
     fun alerts(): List<Alert> {
@@ -25,7 +32,7 @@ class Store(context: Context) {
             val o = arr.getJSONObject(i)
             val w = o.optJSONArray("words") ?: JSONArray()
             Alert(o.getInt("id"), o.getLong("time"), o.getString("app"), o.getString("text"),
-                o.getDouble("p"), (0 until w.length()).map { w.getString(it) })
+                o.getDouble("p"), (0 until w.length()).map { w.getString(it) }, o.optBoolean("warning"))
         }
     }
 
@@ -35,7 +42,8 @@ class Store(context: Context) {
         val arr = JSONArray()
         for (x in list) {
             arr.put(JSONObject().put("id", x.id).put("time", x.time).put("app", x.app)
-                .put("text", x.text).put("p", x.probability).put("words", JSONArray(x.words)))
+                .put("text", x.text).put("p", x.probability).put("words", JSONArray(x.words))
+                .put("warning", x.warningLanguage))
         }
         prefs.edit().putString("alerts", arr.toString()).apply()
     }

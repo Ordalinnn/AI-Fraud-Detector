@@ -1,0 +1,108 @@
+{
+  "warnings": {
+    "genuine": {
+      "total": 58,
+      "model_flags": 47,
+      "note_shown": 54
+    },
+    "lookalike_scams": {
+      "total": 58,
+      "model_flags": 56,
+      "note_shown": 49
+    },
+    "by_language": {
+      "en": {
+        "genuine": {
+          "total": 3,
+          "model_flags": 2,
+          "note_shown": 3
+        },
+        "lookalike_scams": {
+          "total": 5,
+          "model_flags": 3,
+          "note_shown": 5
+        }
+      },
+      "kz": {
+        "genuine": {
+          "total": 15,
+          "model_flags": 14,
+          "note_shown": 13
+        },
+        "lookalike_scams": {
+          "total": 11,
+          "model_flags": 11,
+          "note_shown": 10
+        }
+      },
+      "ru": {
+        "genuine": {
+          "total": 40,
+          "model_flags": 31,
+          "note_shown": 38
+        },
+        "lookalike_scams": {
+          "total": 42,
+          "model_flags": 42,
+          "note_shown": 34
+        }
+      }
+    }
+  },
+  "note_on_labelled_data": {
+    "app_written": {
+      "scams": 686,
+      "scams_with_note": 0,
+      "safe": 712,
+      "safe_with_note": 0
+    },
+    "real_train_sample": {
+      "scams": 100,
+      "scams_with_note": 0,
+      "safe": 300,
+      "safe_with_note": 0
+    },
+    "bank_train": {
+      "scams": 51,
+      "scams_with_note": 0,
+      "safe": 144,
+      "safe_with_note": 0
+    },
+    "bank_test": {
+      "scams": 21,
+      "scams_with_note": 0,
+      "safe": 31,
+      "safe_with_note": 0
+    },
+    "kz_schemes_train": {
+      "scams": 193,
+      "scams_with_note": 0,
+      "safe": 209,
+      "safe_with_note": 0
+    },
+    "kz_schemes_test": {
+      "scams": 30,
+      "scams_with_note": 0,
+      "safe": 31,
+      "safe_with_note": 0
+    },
+    "family_train": {
+      "scams": 177,
+      "scams_with_note": 0,
+      "safe": 230,
+      "safe_with_note": 0
+    },
+    "news_kz": {
+      "scams": 28,
+      "scams_with_note": 0,
+      "safe": 2,
+      "safe_with_note": 0
+    },
+    "uci_holdout": {
+      "scams": 332,
+      "scams_with_note": 0,
+      "safe": 2242,
+      "safe_with_note": 0
+    }
+  }
+}

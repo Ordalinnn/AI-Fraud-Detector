@@ -37,7 +37,7 @@ jobs:
       - name: Unit tests and APK
         run: |
           set -o pipefail
-          gradle -p android --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee gradle.log || {
+          gradle -p android --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee gradle.log || {
             # Surface compiler/build errors as annotations (readable from the PR page).
             { grep -E "^e: |FAILED" gradle.log | head -15; grep -A12 "What went wrong" gradle.log | head -30; } | while IFS= read -r l; do
               echo "::error title=gradle::${l:0:400}"
@@ -61,8 +61,16 @@ jobs:
           print(f"::notice title=Android unit tests::{tests} run, {fails} failed")
           PY
 
+      - name: Pack the tests for the emulator
+        run: bash android/ci/device_tests.sh pack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-tests
+          path: device-tests.jar
+
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk AI-Fraud-Detector.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk AI-Fraud-Detector.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,8 +91,9 @@ jobs:
           echo "::notice title=APK published::https://github.com/$GITHUB_REPOSITORY/releases/download/android-latest/AI-Fraud-Detector.apk (build ${GITHUB_RUN_NUMBER}, ${GITHUB_REF_NAME} @ ${GITHUB_SHA::7})"
 
   emulator:
-    # Installs the APK on a real Android 14 emulator, sends it a scam SMS and
-    # checks the app posts a warning; screenshots go to the android-latest release.
+    # On a real Android 14 emulator: checks that the app counts exactly like the
+    # website there, installs the APK, sends it a scam SMS and checks the app
+    # posts a warning; screenshots go to the android-latest release.
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -93,6 +102,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: AI-Fraud-Detector-apk
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: device-tests
 
       - name: Enable KVM
         run: |
@@ -112,7 +125,9 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash android/ci/emulator_smoke.sh AI-Fraud-Detector.apk
+          script: |
+            bash android/ci/device_tests.sh run
+            bash android/ci/emulator_smoke.sh AI-Fraud-Detector.apk
 
       - name: Publish screenshots
         if: always() && github.event_name != 'pull_request'
@@ -120,5 +135,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la emulator-out || exit 0
-          gh release upload android-latest emulator-out/1_main_screen.png emulator-out/2_notifications.png \
+          gh release upload android-latest emulator-out/*.png \
             --repo "$GITHUB_REPOSITORY" --clobber || true

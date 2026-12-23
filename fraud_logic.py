@@ -6,15 +6,28 @@ that needs a running app/session) so it can be imported directly in unit
 tests. app.py imports everything it needs from here; the UI, translations,
 and model training stay in app.py.
 """
+import html
 import re
 
 from text_normalize import normalize_text
+from translit import detransliterate
 
 # Undo disguises ("к0д", "зaблoкирoвана" with Latin letters, "к о д ы") before
 # counting keywords. Switched off only by scripts/eval_obfuscation.py to
 # measure what the step is worth.
 NORMALIZE_INPUT = True
-import html
+# Russian or Kazakh written in Latin letters ("Vasha karta zablokirovana",
+# "Sizdiñ kartañız buğattaldı") is turned back into Cyrillic after that
+# (translit.py). No training message is converted, so the trained models are
+# the same either way; switched off only by scripts/eval_latin_script.py.
+TRANSLIT_INPUT = True
+
+
+def prepare_text(text):
+    """What the rule features and the text models read: the message with
+    disguises undone and Latin-letter Russian/Kazakh back in Cyrillic."""
+    t = normalize_text(text) if NORMALIZE_INPUT else ("" if text is None else str(text))
+    return detransliterate(t) if TRANSLIT_INPUT else t
 
 # =========================
 # WORD / DOMAIN LISTS
@@ -105,7 +118,7 @@ suspicious_zones = [".xyz", ".top", ".click", ".site", ".online", ".live", ".inf
 # bank.kz / kaspi.kz domain isn't itself flagged as suspicious just for
 # containing the brand name.
 KNOWN_BRANDS = [
-    "kaspi.kz", "halykbank.kz", "sberbank.kz", "sberbank.ru",
+    "kaspi.kz", "halykbank.kz", "forte.kz", "sberbank.kz", "sberbank.ru",
     "tinkoff.ru", "vtb.ru", "egov.kz", "kazpost.kz", "dhl.com",
     "paypal.com", "amazon.com", "apple.com", "google.com", "microsoft.com",
     "instagram.com", "whatsapp.com", "facebook.com", "netflix.com",
@@ -187,15 +200,25 @@ def extract_bare_domains(text_lower, urls):
     return BARE_DOMAIN_PATTERN.findall(masked)
 
 def get_domain(url):
-    """Strips the protocol/www prefix and any path, leaving just the bare domain (e.g. "kaspi-login.xyz").
+    """Strips the protocol/www prefix, any port and any path, plus trailing
+    punctuation, leaving just the bare domain (e.g. "kaspi-login.xyz").
 
     Anchored (^) so a "www." that isn't actually the leading subdomain — e.g.
     the "www." inside "kaspi-www.secure-login.xyz" — isn't silently deleted,
     which would turn it into a different domain than what was actually
-    reported. Mirrors detector.js's getDomain(), which uses the same anchors."""
+    reported. Mirrors detector.js's getDomain(), which uses the same anchors.
+
+    The port and trailing-punctuation strip matters for detection, not just
+    display: extract_urls() matches everything up to whitespace, so the very
+    common "...visit secure-login.xyz." (link ending a sentence) or a link
+    with an explicit port used to keep the "." / ":8443" in the domain, and
+    the suspicious-TLD check (.xyz/.top/.icu, an endswith test) silently
+    stopped firing on it."""
     url = re.sub(r"^https?://", "", url)
     url = re.sub(r"^www\.", "", url)
-    return url.split("/")[0]
+    domain = url.split("/")[0]
+    domain = domain.split(":")[0]
+    return domain.rstrip(".,;:!?)\"'\u00bb\u201d")
 
 def count_matches(text, words):
     """Counts how many entries from `words` appear in `text` (case-insensitive,
@@ -295,7 +318,7 @@ def extract_features(text):
     # Everything is counted in the de-disguised text EXCEPT links and
     # domains, which are read from the ORIGINAL text, so a look-alike domain
     # ("kаspi.kz" with a Cyrillic "а") still raises the homoglyph flag.
-    norm = normalize_text(text) if NORMALIZE_INPUT else text
+    norm = prepare_text(text)
     norm_lower = norm.lower()
     urls = extract_urls(text_lower)
     bare_domains = extract_bare_domains(text_lower, urls)
@@ -325,15 +348,19 @@ def extract_features(text):
 
     words = norm_lower.split()
     avg_word_len = sum(len(w) for w in words) / len(words) if words else 0
+    # Counted once and reused for has_multiple_warnings below, so the urgency
+    # and threat lists are each scanned once per message instead of twice.
+    urgent_count = count_matches(norm_lower, urgent_words)
+    threat_count = count_matches(norm_lower, threat_words)
 
     return {
         "has_link": int(link_count > 0),
-        "urgent_count": count_matches(norm_lower, urgent_words),
+        "urgent_count": urgent_count,
         "secret_count": count_matches(norm_lower, secret_words),
         "money_count": count_matches(norm_lower, money_words),
         "loan_count": count_matches(norm_lower, loan_words),
         "vote_link_count": count_matches(norm_lower, vote_link_words),
-        "threat_count": count_matches(norm_lower, threat_words),
+        "threat_count": threat_count,
         "identity_count": count_matches(norm_lower, identity_words),
         "reward_count": count_matches(norm_lower, reward_words),
         "pressure_count": count_matches(norm_lower, pressure_phrases),
@@ -351,10 +378,7 @@ def extract_features(text):
         "word_count": len(words),
         "avg_word_length": round(avg_word_len, 2),
         "url_count": link_count,
-        "has_multiple_warnings": int(
-            count_matches(norm_lower, urgent_words) > 0
-            and count_matches(norm_lower, threat_words) > 0
-        ),
+        "has_multiple_warnings": int(urgent_count > 0 and threat_count > 0),
     }, domains
 
 # =========================
@@ -421,6 +445,18 @@ def risk_level(prob, threshold=0.5):
     if prob < high_cut:
         return "high", "risk-high", "🟠"
     return "critical", "risk-critical", "🔴"
+
+def advice_key(prob, threshold=0.5):
+    """Translation key of the advice shown under the verdict.
+
+    It follows risk_level(), so the advice always matches the coloured level:
+    "bad_advice" at or above the threshold, "mid_advice" for the yellow
+    "suspicious" band just below it, "good_advice" for a low score. None of
+    them says the message is safe: a low score only means no clear signs were
+    found. The extension and the phone page pick theirs the same way
+    (detector.js adviceKeyFor)."""
+    level = risk_level(prob, threshold)[0]
+    return {"low": "good_advice", "mid": "mid_advice"}.get(level, "bad_advice")
 
 def risk_percent(prob):
     """The risk percentage as shown to people, e.g. "87.3": one decimal, at
@@ -572,3 +608,173 @@ def derive_feedback_training_examples(entries, core_texts, max_per_session=20, m
         if len(labels) == 1  # drop contradictory feedback outright
     ]
     return examples[:max_examples]
+
+
+# =========================
+# ONE-TIME-CODE NOTIFICATIONS
+# =========================
+# A genuine bank notification sends a one-time code and warns the user NOT to
+# share it. Scams copy that shape exactly, so this check only holds when the
+# message contains no request to hand the code over and no exception that
+# hands it to someone: every scam of this shape in data/bank/ either asks for
+# the code or adds "except the employee who calls you" (and the Kazakh
+# "тек ... айтыңыз"), and those must keep being flagged.
+_CODE_WORD = re.compile(
+    r"код|парол|құпия\s+сөз|\botp\b|one[- ]time|verification\s+code|\bpin\b", re.I
+)
+_CODE_DIGITS = re.compile(r"\b\d{4,8}\b")
+_CODE_DO_NOT_SHARE = re.compile(
+    r"не\s+(сообщайте|передавайте|диктуйте|называйте|отправляйте|присылайте)"
+    r"|никому\s+не"
+    r"|\b(do not|don'?t|never)\s+(share|give|tell|send|forward|reveal|disclose)\b"
+    r"|(бермеңіз|жібермеңіз|айтпаңыз|бөліспеңіз|хабарламаңыз)",
+    re.I,
+)
+# A positive request for the code. Negated Russian and Kazakh imperatives use
+# a different form ("не сообщайте", "бермеңіз"), so the perfective forms below
+# cannot be part of the do-not-share warning itself.
+_CODE_REQUEST = re.compile(
+    r"(сообщите|передайте|продиктуйте|назовите|отправьте|пришлите|введите|скажите)"
+    r"\s+(мне\s+|нам\s+)?(его\s+|этот\s+|свой\s+|ваш\s+)?(код|парол|смс|цифр|пин)"
+    r"|\b(send|give|tell|share|provide|read|forward)\s+(me\s+|us\s+)?"
+    r"(the\s+|your\s+|this\s+)?(code|password|otp|pin)\b"
+    r"|(айтыңыз|жіберіңіз|беріңіз)\s+.{0,25}(код|құпия|пин)"
+    r"|(код|құпия|пин).{0,80}(айтыңыз|жіберіңіз|беріңіз)",
+    re.I,
+)
+_CODE_EXCEPTION = re.compile(r"\bкроме\b|\bexcept\b|\bбасқа\b|за\s+исключением", re.I)
+
+# A real code SMS says nothing else: the code, what it is for (amount, shop,
+# card), "do not share it, even with bank staff", how long it is valid and
+# the bank's name - 60 to 101 characters in data/bank/. A scam of the same
+# shape has to point the reader somewhere: an employee who will call, a chat,
+# a link, a phone number, "only to our specialist", "reply with the code".
+# Hand-written scams like that passed the request / exception check above 11
+# times out of 12 although the models flagged every one
+# (data/bank/code_sms_check.csv), so the message must also be plain:
+#   - at most 200 characters;
+#   - a person or a channel (employee, operator, call, chat, WhatsApp, @...)
+#     only in a clause that denies something ("даже сотрудникам банка",
+#     "сотрудники банка его не спрашивают");
+#   - no request: no Russian imperative that is not negated, no Kazakh or
+#     English one;
+#   - no phone number and no link except to a bank's own site.
+# Written to port as-is to JavaScript (browser-extension/detector.js): no \b
+# next to Cyrillic, no look-behind.
+_CODE_MAX_LENGTH = 200
+_CODE_PERSON = re.compile(
+    r"сотрудник|оператор|специалист|консультант|менеджер|безопасност|следовател|звон|свяж"
+    r"|(^|[^а-яе])(чат|бот)([^а-яе]|$)|whatsapp|telegram|вотсап|ватсап|телеграм|@"
+    r"|қызметкер|маман|қоңырау|хабарлас|байланыс"
+    r"|agent|operator|officer|employee|staff|support|call"
+)
+_CODE_CLAUSE_DENIES = re.compile(
+    r"(^|[^а-яе])(не|ни|даже|никогда|никому)([^а-яе]|$)|тіпті|ешқашан|ешкім|сұрамай"
+    r"|(^|[^a-z])(not|never|even|no one|nobody)([^a-z]|$)|n't"
+)
+_CODE_CLAUSE_SPLIT = re.compile(r"[.!?;:,\n—–]+|\s-\s")
+_CODE_RU_IMPERATIVE = re.compile(r"(^|[^а-яе])([а-яе]{3,}(ите|йте|ьте))(?=[^а-яе]|$)")
+_CODE_OK_IMPERATIVES = {"проигнорируйте", "игнорируйте", "сохраните", "сайте"}
+_CODE_NEGATED_BEFORE = re.compile(r"не\s+$")
+_CODE_OTHER_REQUEST = re.compile(
+    r"(^|[^а-яе])(скажи|назови|продиктуй|отправь|перешли|скинь|ответь)([^а-яе]|$)"
+    r"|айтыңыз|жіберіңіз|беріңіз|айтасыз|жібересіз|бересіз|жазыңыз|хабарласыңыз|енгізіңіз"
+)
+_CODE_EN_REQUEST = re.compile(
+    r"(^|[^a-z])(reply|send it|tell it|give it|read it|forward it|share it|call us|call back)(?=[^a-z]|$)"
+)
+_CODE_EN_NEGATED_BEFORE = re.compile(r"(not|n't|never)\s+$")
+_CODE_PHONE = re.compile(r"\+\d[\d\s\-()]{9,}|(^|[^\d])8[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}")
+_CODE_DOMAIN = re.compile(r"(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?![a-z0-9\-])")
+OFFICIAL_SMS_DOMAINS = KNOWN_BRANDS + [
+    "homebank.kz", "bcc.kz", "jusan.kz", "berekebank.kz", "freedombank.kz", "bankrbk.kz",
+    "altynbank.kz", "homecredit.kz", "1414.kz", "gov.kz",
+]
+
+
+def _code_message_is_plain(text):
+    t = text.lower().replace("ё", "е")
+    if len(t) > _CODE_MAX_LENGTH:
+        return False
+    for clause in _CODE_CLAUSE_SPLIT.split(t):
+        if _CODE_PERSON.search(clause) and not _CODE_CLAUSE_DENIES.search(clause):
+            return False
+    for m in _CODE_RU_IMPERATIVE.finditer(t):
+        if m.group(2) not in _CODE_OK_IMPERATIVES and not _CODE_NEGATED_BEFORE.search(t[:m.start(2)]):
+            return False
+    for m in _CODE_EN_REQUEST.finditer(t):
+        if not _CODE_EN_NEGATED_BEFORE.search(t[:m.start(2)]):
+            return False
+    if _CODE_OTHER_REQUEST.search(t) or _CODE_PHONE.search(t):
+        return False
+    return all(any(d == b or d.endswith("." + b) for b in OFFICIAL_SMS_DOMAINS)
+               for d in (m.group(2) for m in _CODE_DOMAIN.finditer(t)))
+
+# Shown risk for a message recognised as a genuine notification. The models
+# read "code / password" as a scam signal (usually correctly), so this caps the
+# probability below the verdict line instead of hiding it: the score, the
+# features and the explanation all stay on screen, with a note saying why.
+CODE_NOTIFICATION_CAP = 0.35
+
+
+def is_code_notification(text):
+    """True for a bank-style one-time-code notification: it carries a code and
+    warns the user not to share it, without asking for the code or naming who
+    may receive it (either of which is the scam's version of this message),
+    and says nothing else - no person or channel to deal with, no request, no
+    phone number, no outside link, at most 200 characters."""
+    if not text:
+        return False
+    normalized = prepare_text(text)  # cleaned, and Latin-letter Russian/Kazakh back in Cyrillic
+    return bool(
+        _CODE_WORD.search(normalized)
+        and _CODE_DIGITS.search(normalized)
+        and _CODE_DO_NOT_SHARE.search(normalized)
+        and not _CODE_REQUEST.search(normalized)
+        and not _CODE_EXCEPTION.search(normalized)
+        and _code_message_is_plain(normalized)
+    )
+
+
+# =========================
+# WARNING LANGUAGE
+# =========================
+# Police, bank and school warnings ("МВД предупреждает: никому не сообщайте
+# код и не переводите деньги на «безопасный счёт»") are full of the very
+# words the models learned as scam signals, so most of them score as fraud.
+# So do scams that open the same way ("Осторожно, мошенники! ... чтобы
+# защитить счёт, назовите код"). A rule cannot reliably tell the two apart:
+# a strict "this is a genuine warning" rule let through 10 of 30, then 5 of
+# 10, fresh hand-written look-alike scams it had not been tuned on
+# (reports/warnings/REPORT_RU.md), while the models catch almost all of them.
+#
+# So this check makes no verdict. It only spots warning language - fraud is
+# named AND the reader is advised NOT to do something - and the UI then
+# explains why the score may be high and gives the one test that does tell
+# them apart: a real warning asks for nothing. The score is left as it is.
+#
+# Written to port as-is to JavaScript (browser-extension/detector.js): no \b
+# next to Cyrillic, no look-behind.
+_WARN_MARKER = re.compile(
+    r"мошенни|алаяқ|аферист|предупрежда|напомина|ескерт|бдительн|сақ\s+болыңыз|осторожн"
+    r"|scam|fraudster|warn"
+)
+_WARN_ADVICE = re.compile(
+    r"никогда\s+не|никому\s+не|не\s+(звонит|звоним|звонят|просит|просим|просят|запрашива|требу)"
+    r"|не\s+(сообщайте|передавайте|называйте|диктуйте|переводите|переходите|открывайте"
+    r"|устанавливайте|отправляйте|перечисляйте|оформляйте|давайте|верьте|оплачивайте"
+    r"|вводите|скачивайте|делитесь|сканируйте|отвечайте)"
+    r"|ешқашан|айтпаңыз|бермеңіз|аудармаңыз|ашпаңыз|өтпеңіз|орнатпаңыз|жібермеңіз|бөліспеңіз|сенбеңіз"
+    r"|(never|do not|don'?t)\s+(share|give|tell|send|click|transfer|open|install|ask|pay)"
+)
+
+
+def has_warning_language(text):
+    """True if the message reads like an anti-fraud warning: it names fraud
+    and advises NOT to share a code, send money, open a link... Genuine
+    warnings and scams dressed up as them both match; the caller shows a
+    note, never changes the score."""
+    if not text:
+        return False
+    t = prepare_text(text).lower().replace("ё", "е")
+    return bool(_WARN_MARKER.search(t) and _WARN_ADVICE.search(t))

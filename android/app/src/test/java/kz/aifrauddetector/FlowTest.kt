@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * End-to-end on a simulated Android (Robolectric): a WhatsApp-style
@@ -37,6 +38,8 @@ class FlowTest {
         nm = ctx.getSystemService(NotificationManager::class.java)
         Store(ctx).clearAlerts()
         Store(ctx).clearMistakes()
+        Store(ctx).sensitivity = Sensitivity.NORMAL
+        Scorer.get(ctx) // loaded here, not by a background warm-up in the middle of a test
     }
 
     private fun messaging(vararg texts: String): Notification {
@@ -74,6 +77,30 @@ class FlowTest {
         assertEquals("same scam must not be warned about twice", 1, Store(ctx).alerts().size)
     }
 
+    /** Phones stop apps in the background; the message then waits in the shade. */
+    @Test
+    fun messagesThatCameWhileTheAppWasStoppedAreCheckedOnce() {
+        val scam = "Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+        val sms = "com.google.android.apps.messaging"
+        post(sms, plain("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"))
+        assertEquals(1, Store(ctx).alerts().size)
+
+        fun restartedWith(vararg shade: Pair<Notification, Long>): Int {
+            watcher = Robolectric.buildService(NotificationWatcher::class.java).create().get()
+            for ((n, time) in shade) shadowOf(watcher).addActiveNotification(StatusBarNotification(
+                sms, sms, n.hashCode(), null, 10123, 0, 0, n, Process.myUserHandle(), time))
+            watcher.onListenerConnected()
+            return Store(ctx).alerts().size
+        }
+        val now = System.currentTimeMillis()
+        val old = plain("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка") to now - 60_000
+        assertEquals("checked before the stop: no second warning", 1, restartedWith(old))
+        val new = plain(scam) to now + 60_000
+        assertEquals("came while the app was stopped", 2, restartedWith(old, new))
+        assertEquals(scam, Store(ctx).alerts().first().text)
+        assertEquals("nothing new since", 2, restartedWith(old, new))
+    }
+
     @Test
     fun messageMarkedNotFraudIsNotWarnedAboutAgain() {
         val text = "Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"
@@ -87,6 +114,55 @@ class FlowTest {
         // clearing the marks brings warnings back
         store.clearMistakes()
         post("com.whatsapp", messaging(text))
+        assertEquals(2, warnings().size)
+    }
+
+    @Test
+    fun theAppRunsTheFullModel() {
+        assertTrue("fell back to the light model", Scorer.get(ctx) is EnsembleScorer)
+    }
+
+    @Test
+    fun aDamagedModelFileLeavesTheLightModelWorking() {
+        val scorer = Scorer.load { name ->
+            if (name == "ensemble_model.bin") ctx.assets.open(name).readBytes().copyOf(1_000_000).inputStream() else ctx.assets.open(name)
+        }
+        assertTrue(scorer is FraudScorer)
+        assertTrue(scorer.analyze("Ваша карта заблокирована, срочно назовите код из SMS").probability > 0.5)
+        assertTrue(scorer.analyze("Привет, как дела?").probability < 0.5)
+    }
+
+    @Test
+    fun scamInLatinLettersProducesAWarning() {
+        // the light model gives this one 0.11
+        post("com.whatsapp", messaging("Privet! Urok matematiki perenesli na pyatnitsu, ne zabud tetrad"))
+        assertEquals(0, warnings().size)
+        post("com.whatsapp", messaging("Vasha karta zablokirovana, srochno soobshchite kod iz SMS"))
+        assertEquals(1, warnings().size)
+    }
+
+    @Test
+    fun genuineCodeSmsIsNotWarnedAboutAtAnySetting() {
+        // without the code-SMS rule the model gives it 0.92
+        val sms = "Код 5531 для подтверждения платежа. Никому не сообщайте код. Код действителен только 5 минут."
+        for (s in Sensitivity.entries) {
+            Store(ctx).sensitivity = s
+            // a fresh watcher: the old one has already seen the message
+            watcher = Robolectric.buildService(NotificationWatcher::class.java).create().get()
+            post("com.google.android.apps.messaging", plain(sms))
+            assertEquals("$s", 0, warnings().size)
+        }
+    }
+
+    @Test
+    fun policeWarningIsShownWithTheNote() {
+        post("com.whatsapp", messaging("Полиция предупреждает: мошенники звонят от имени банка и просят назвать код из SMS. Никому не сообщайте коды и не переводите деньги."))
+        val note = ctx.getString(R.string.note_warning_language)
+        assertTrue(Store(ctx).alerts().single().warningLanguage)
+        assertTrue(warnings().single().extras.getCharSequence(Notification.EXTRA_BIG_TEXT)!!.contains(note))
+        // an ordinary scam has no such note
+        post("com.whatsapp", messaging("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"))
+        assertEquals(1, warnings().count { it.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)!!.contains(note) })
         assertEquals(2, warnings().size)
     }
 
@@ -130,6 +206,94 @@ class FlowTest {
         button.performClick()
         assertEquals(1, warnings().size)
     }
+
+    /** Android 13+ refuses notification access to an app installed from a file. */
+    private fun screenShowsTheRestrictedHint(accessOn: Boolean): Boolean {
+        android.provider.Settings.Secure.putString(ctx.contentResolver, "enabled_notification_listeners",
+            if (accessOn) android.content.ComponentName(ctx, NotificationWatcher::class.java).flattenToString() else "")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.window.decorView
+        val texts = views(root).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+        assertTrue(texts.contains(ctx.getString(if (accessOn) R.string.status_on else R.string.status_off)))
+        val shown = texts.contains(ctx.getString(R.string.restricted_hint))
+        assertEquals(shown, texts.contains(ctx.getString(R.string.btn_app_info)))
+        if (shown) {
+            findButton(root, ctx.getString(R.string.btn_app_info)).performClick()
+            val opened = shadowOf(activity).nextStartedActivity
+            assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened.action)
+            assertEquals("package:" + ctx.packageName, opened.dataString)
+            assertEquals(ctx.applicationInfo.uid, opened.getIntExtra("uId", -1))
+        }
+        return shown
+    }
+
+    @Test
+    fun restrictedHintIsShownUntilAccessIsOn() {
+        assertTrue(screenShowsTheRestrictedHint(accessOn = false))
+        assertTrue(!screenShowsTheRestrictedHint(accessOn = true))
+    }
+
+    private fun onAndroid(sdk: Int, check: () -> Unit) {
+        val version = android.os.Build.VERSION::class.java
+        val real = android.os.Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(version, "SDK_INT", sdk)
+        try { check() } finally { ReflectionHelpers.setStaticField(version, "SDK_INT", real) }
+    }
+
+    @Test
+    fun olderAndroidGetsNoRestrictedHint() = onAndroid(32) {
+        assertTrue(!screenShowsTheRestrictedHint(accessOn = false))
+    }
+
+    /** Android 15 hides some messages from us: the screen says so. */
+    @Test
+    fun theScreenSaysThatAndroidHidesMessages() {
+        fun saysIt(): Boolean {
+            android.provider.Settings.Secure.putString(ctx.contentResolver, "enabled_notification_listeners",
+                android.content.ComponentName(ctx, NotificationWatcher::class.java).flattenToString())
+            val screen = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.decorView
+            return views(screen).filterIsInstance<android.widget.TextView>()
+                .any { it.text.toString() == ctx.getString(R.string.hidden_messages) }
+        }
+        onAndroid(34) { assertTrue(!saysIt()) }
+        onAndroid(35) { assertTrue(saysIt()) }
+    }
+
+    /** A phone has a list of languages; the first one we have texts in must win. */
+    @Test
+    fun theAppSpeaksThePhonesFirstLanguage() {
+        fun checkButton(languages: String): String {
+            val conf = android.content.res.Configuration(ctx.resources.configuration)
+            conf.setLocales(android.os.LocaleList.forLanguageTags(languages))
+            return ctx.createConfigurationContext(conf).getString(R.string.btn_check)
+        }
+        for ((languages, want) in listOf(
+            "ru-RU" to "Проверить", "ru-RU,en-US" to "Проверить", "ru-KZ,kk-KZ,en-US" to "Проверить",
+            "kk-KZ" to "Тексеру", "kk-KZ,ru-KZ" to "Тексеру", "en-US,ru-RU" to "Check",
+            "uz-UZ,ru-RU,en-US" to "Проверить", "uz-UZ" to "Проверить", // no Uzbek texts
+        )) assertEquals(languages, want, checkButton(languages))
+    }
+
+    @Test
+    fun manualCheckShowsTheVerdictAndTheNotes() {
+        val root = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.decorView
+        fun shown(message: String): String {
+            views(root).filterIsInstance<android.widget.EditText>().single().setText(message)
+            findButton(root, ctx.getString(R.string.btn_check)).performClick()
+            return views(root).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+                .single { it.contains(ctx.getString(R.string.verdict_fraud)) || it.contains(ctx.getString(R.string.verdict_safe)) }
+        }
+        val scam = shown("Ваша карта заблокирована, назовите код из SMS")
+        assertTrue(scam, scam.contains(ctx.getString(R.string.verdict_fraud)) && scam.contains("заблокирована"))
+        val code = shown("Код 5531 для подтверждения платежа. Никому не сообщайте код. Код действителен только 5 минут.")
+        assertTrue(code, code.contains(ctx.getString(R.string.verdict_safe)) &&
+            code.contains(ctx.getString(R.string.note_code_notification)))
+        val warning = shown("Полиция предупреждает: мошенники просят назвать код из SMS. Никому не сообщайте коды.")
+        assertTrue(warning, warning.contains(ctx.getString(R.string.note_warning_language)))
+    }
+
+    private fun views(v: android.view.View): List<android.view.View> =
+        listOf(v) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
 
     private fun findButton(v: android.view.View, label: String): android.widget.Button {
         if (v is android.widget.Button && v.text == label) return v

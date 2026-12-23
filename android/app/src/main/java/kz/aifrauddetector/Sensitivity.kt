@@ -1,16 +1,22 @@
 package kz.aifrauddetector
 
 /**
- * Warning thresholds. Measured for this exact model by
- * scripts/export_mobile_model.py (reports/mobile_model.json):
- *   0.5  - catches ~93% of scams in the jury test; ~1% of real ordinary SMS warned about
- *   0.8  - catches ~61%; ~0.2% of real ordinary SMS warned about
- *   0.35 - more sensitive than 0.5, more false alarms
+ * Warning thresholds. Measured for the app's full model by
+ * scripts/eval_android_model.py (reports/android_model/results.json):
+ *            scams caught,       false alarms on 2,242
+ *            jury test (130)     real ordinary SMS
+ *   0.35     124 (95 %)          16  (~7 in 1,000)
+ *   0.5      123 (95 %)           8  (~4 in 1,000)
+ *   0.8      108 (83 %)           4  (~2 in 1,000)
  */
 enum class Sensitivity(val threshold: Double) {
     HIGH(0.35),
     NORMAL(0.5),
     LOW(0.8);
+
+    /** Whether to warn about a message. A real one-time-code SMS gets no
+     *  warning at any setting. */
+    fun warns(r: MessageScorer.Result): Boolean = r.probability >= threshold && !r.codeNotification
 
     companion object {
         fun fromName(name: String?): Sensitivity = entries.firstOrNull { it.name == name } ?: NORMAL

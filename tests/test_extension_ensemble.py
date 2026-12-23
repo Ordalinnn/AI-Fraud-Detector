@@ -10,6 +10,9 @@ close the loop on the Python side:
   2. a model trained right now gives the golden numbers;
   3. the real app.py, run headless, gives the golden numbers and shows the
      same percentage - and a feedback.json on the server changes nothing.
+     Both ways the site gets its model: from models/site_model.pkl.gz (the
+     normal, fast way; tests/test_site_model.py) and by training it itself
+     when that file can't be used - the same model and the same numbers.
 """
 import importlib.util
 import json
@@ -76,7 +79,41 @@ def test_exported_numbers_are_the_fresh_model(fresh_model):
 SITE_SAMPLE = [0, 4, 9, 11, 14, 17, 19, 22, 26]
 
 
-def test_the_site_gives_the_extension_numbers(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model_source", ["prebuilt", "trained"])
+def test_the_site_gives_the_extension_numbers(tmp_path, monkeypatch, model_source):
+    import streamlit as st
+
+    prebuilt_file = fm.SITE_MODEL_PATH
+    trained = []
+    if model_source == "prebuilt":
+        def must_not_train(*args, **kwargs):
+            raise AssertionError(f"the site trained instead of loading {prebuilt_file.name}")
+        monkeypatch.setattr(fm, "train_site_model", must_not_train)
+    else:
+        monkeypatch.setattr(fm, "SITE_MODEL_PATH", tmp_path / "missing.pkl.gz")
+        real_training = fm.train_site_model
+
+        def spy(*args, **kwargs):
+            trained.append(real_training(*args, **kwargs))
+            return trained[-1]
+        monkeypatch.setattr(fm, "train_site_model", spy)
+    st.cache_resource.clear()  # the model is cached per server process
+    try:
+        _check_the_site(tmp_path, monkeypatch)
+    finally:
+        st.cache_resource.clear()
+
+    if model_source == "trained":
+        assert len(trained) == 1, "the site did not train its model"
+        _, metrics, report = trained[0]
+        loaded = fm.load_site_model(MODEL["training_fingerprint"], path=prebuilt_file)
+        assert loaded is not None, RERUN
+        # the sidebar shows the same numbers either way
+        assert metrics == loaded[1], RERUN
+        assert report == loaded[2], RERUN
+
+
+def _check_the_site(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.chdir(tmp_path)

@@ -1,16 +1,21 @@
 """
-Exports the on-device model for the Android app (android/) and proves the
-app's re-implementation computes the same probabilities as scikit-learn.
+Exports the light model of the Android app (android/) and proves the app's
+re-implementation computes the same probabilities as scikit-learn. Since
+22.12.2026 the app runs the website's full model
+(scripts/build_android_model.py); this one takes its place only if the full
+model can't be loaded on a phone (Scorer.kt).
 
     python scripts/export_mobile_model.py
 
 Which model: the character n-gram + logistic regression member of the web
-app's ensemble - the strongest single model (93.6% on the jury's 282-message
-test, vs 94.7% for the full ensemble) and the only one that is tiny, has no
-hand-written keyword lists to port, and needs nothing but arithmetic to run.
-Vocabulary is capped at 20,000 n-grams (same test accuracy as uncapped,
-~0.9 MB file). Trained on the same data as the web app: the 1,398
-hand-written examples + 400 real UCI SMS.
+app's ensemble - the strongest single model (94.0% on the jury's 282-message
+test, vs 95.0% for the full ensemble; reports/mobile_model.json) and the only
+one that is tiny, has no hand-written keyword lists to port, and needs
+nothing but arithmetic to run. Vocabulary is capped at 20,000 n-grams
+(~0.9 MB file). Trained on the same data as the web app: the 1,398
+hand-written examples + 400 real UCI SMS + the bank-notification,
+Kazakhstan-schemes and family-messages files
+(fraud_model.extra_training_examples).
 
 Writes:
   android/app/src/main/assets/char_model.tsv   the model
@@ -139,7 +144,7 @@ def write_model(pipe, path: Path) -> dict:
 
 def main():
     df = fe.load_dataset()
-    real = fm.load_real_training_sample()
+    real = fm.extra_training_examples()  # real SMS + bank notifications + KZ schemes + family
     hold = fm.load_real_holdout()
     y = df["label"].to_numpy()
     groups = fm.template_groups(df["text"].tolist())

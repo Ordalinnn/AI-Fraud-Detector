@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Russian texts are in values/, the folder for every other language too.
+     Android doesn't know they are Russian: on a phone set to "Russian, then
+     English" it took values-en. One text here tells it that we have Russian;
+     the others still come from values/. -->
+<resources>
+    <string name="app_name">AI Fraud Detector</string>
+</resources>

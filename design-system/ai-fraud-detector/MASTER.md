@@ -7,7 +7,7 @@
 ---
 
 **Project:** AI Fraud Detector (Streamlit, `app.py` + `translations.py`, KZ / RU / EN)
-**Updated:** 2026-12-22. This file describes what ships on branch `redesign/calm-guardian`. It was written from the code, not from the brief.
+**Updated:** 2026-12-22, after merging `main` (6-model ensemble, prebuilt model, level advice, readability floor for older visitors). This file describes what ships on branch `redesign/calm-guardian`. It was written from the code, not from the brief.
 **Direction:** "Calm guardian" is a warm, quiet, highly legible consumer-safety look for ordinary people, many of them older and on phones. It uses warm paper, white cards, one indigo accent, and risk hues only on verdicts.
 **Replaces:** "Graphite & Sky" (graphite hero, sky-700 primary) and the earlier navy/cobalt "Trust, rich" brand. Their dark navy sidebar, hero gradient, particle canvas, tone tiles and metric cards are gone.
 **Source of truth for values:** the `:root` block at the top of the UI STYLE `<style>` in `app.py`, and `[theme]` in `.streamlit/config.toml`, which mirrors it for the widgets Streamlit styles itself. If this file disagrees with `:root`, `:root` wins; fix this file.
@@ -34,7 +34,7 @@
 | Shadows | `--shadow-sm / -md` | `rgba(23,23,26,.04–.06)`, low and soft | — |
 | Easing | `--ease` | `cubic-bezier(.2,.8,.2,1)` | — |
 
-`config.toml [theme]` sets `primaryColor` and `linkColor` to `#4338CA`, `backgroundColor` to `#F6F4EF`, `secondaryBackgroundColor` to `#EFECE5`, `textColor` to `#17171A`, `borderColor` to `#E2DED5`, `baseRadius`/`buttonRadius` to `12px` and `baseFontSize` to `17`. It sets the same Golos Text font, and green/orange/yellow/red/blue alert colours equal to the risk tokens below. The theme is light only (`base = "light"`). The sidebar is white.
+`config.toml [theme]` sets `primaryColor` and `linkColor` to `#4338CA`, `backgroundColor` to `#F6F4EF`, `secondaryBackgroundColor` to `#EFECE5`, `textColor` to `#17171A`, `borderColor` to `#E2DED5`, `baseRadius`/`buttonRadius` to `12px` and `baseFontSize` to `17`. It sets the same Golos Text font, and green/orange/yellow/red/blue alert colours equal to the risk tokens below. The theme is light only (`base = "light"`). The app has no sidebar (see Layout); the white `[theme.sidebar]` values are only a fallback.
 
 ### Risk colours — verdicts only
 
@@ -64,7 +64,8 @@ They never appear on buttons, links or decoration.
 ## Typography
 
 - **One family:** Golos Text 400/500/600/700 (Google Fonts, `display=swap`), falling back to Inter and then system-ui. It covers every Kazakh letter (ә ғ қ ң ө ұ ү һ і) and Russian Cyrillic. Check any replacement font for these letters before adopting it.
-- **Base:** 17px, line-height 1.55 (`.stApp`). Body copy is 16–17px, captions 15px (`--muted`), and footer/meta text 13–14px.
+- **Base:** 17px, line-height 1.55 (`.stApp`; `baseFontSize = 17` in `config.toml`).
+- **Readability floor for the main column** (most visitors are 45+; it came from `main`'s "older visitors" change and is kept in the "Readability floor" CSS block): body and alert text 17px / 1.6, widget labels 16/600, expander summaries 16px, captions and the outcome disclaimer 15px, the message box 18px, the "Проверить сообщение" button 18/700 at 56px high, the verdict word 30px (26px on phones). **No visitor-facing text below 15px** (legend chips, history time and footer included). Only the folded specialist and "О проекте" content (summary-row labels, accuracy rows, meter scale, badges, stat labels) uses 12–14px.
 - **Scale in use:**
 
 | Element | Size and weight |
@@ -72,19 +73,19 @@ They never appear on buttons, links or decoration.
 | Promise (h1) | 24/600, 21 on phones |
 | App name | 22/700 |
 | Section title (h2) | 20/700 |
-| Verdict word | 28/700, 26 on phones |
+| Verdict word | 30/700, 26 on phones |
 | Verdict sentence | 19/600 |
 | Verdict score line | 16 |
 | Sub-headings inside expanders (h3) | 18 |
 
 - **Inputs ≥ 16px:**
-  - the text area and inputs are 17px;
+  - the message box is 18px, other inputs 17px;
   - the mode selectbox and its options are 17px;
-  - the primary button label is 17px.
+  - the primary button label is 18/700.
 
   Anything below 16px makes iOS Safari zoom the page on focus.
 - **Numbers** use `font-variant-numeric: tabular-nums` (metrics, dataframes, verdict score, accuracy bars, meter).
-- **Every percentage on the page is a whole number.** People see the risk as "N из 100" via `risk_score_100()`, which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables and TXT report also use whole numbers. Only the extension and the JSON export keep decimals.
+- **Every percentage in the main flow is a whole number.** People see the risk as "N из 100" via `risk_score_100()`, which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables and TXT report also use whole numbers. The exact score, `risk_percent()` (one decimal, capped at 99.9), appears once, in the "Для специалистов" summary row, so it can be compared with the extension's number for the same text; the JSON export keeps raw decimals.
 
 ---
 
@@ -97,21 +98,24 @@ The main column is centred with `.block-container { max-width: 820px }` (about 7
    - the mode selectbox (`mode_select`) with all five modes: sms, call, voice, file, batch;
    - a large **empty** text area (`main_input_text`) with a placeholder (a `?text=` link pre-fills it and runs the check automatically);
    - the full-width primary button **"Проверить сообщение"**;
-   - three example chips under "Попробовать пример:", which fill the box.
+   - three example chips under "Попробовать пример:", which fill the box, and a quiet "Выберите пример" list (`demo_select`, starts empty) with ten more demo messages from `main`.
+
+   The placeholder is `input_placeholder`, or `call_placeholder` in call and voice mode.
 
    Voice mode shows the recorder only when speech-to-text is installed. Otherwise it shows one calm info line pointing to the text box. File mode adds `txt_file_uploader`; batch mode swaps in the CSV form (`batch_file_uploader`).
 3. **Result** (after a check; before one, a dashed empty-state hint):
    1. the **verdict card**;
-   2. **"Что делать сейчас"**: 2–4 numbered actions from `advice_actions()`;
+   2. **"Что делать сейчас"**: first the advice for the level from `fraud_logic.advice_key()` (`st.error` for high/critical, `st.warning` for mid, `st.info` for low; never `st.success`), then the numbered actions from `advice_actions()` minus any the advice already says (`ADVICE_SAYS`; no list at all for a genuine-looking bank code SMS, whose note says what to do), then at most one note (`code_notification_note` for a genuine-looking bank code SMS, else `warning_language_note`), then the outcome disclaimer (`render_disclaimer()`, 15px muted);
    3. **"Почему так"**: up to 4 plain reasons in the current language, the flagged domains, and the highlighted message with a legend of only the categories present;
-   4. **feedback**, one quiet bordered row (`fb_row`): "Результат был точным?" plus the small "Да, верно / Нет, ошибка" kept side by side (`fb_answers`);
+   4. **feedback**, one quiet bordered row (`fb_row`): "Результат был точным?" plus the small "Да, верно / Нет, ошибка" kept side by side (`fb_answers`), with the privacy caption (`feedback_privacy_note`) under it;
    5. **"Проверить другое" / "Отправить близкому"** (`next_row`): a pair of equal buttons, side by side when there is room, stacked on a phone (WhatsApp share of the verdict only, never the message);
    6. the **Deep AI card** (`card_deep`), rendered **only when `ANTHROPIC_API_KEY` is set**.
 4. **"Мои проверки":** history as its own section, visible before the first check with a friendly empty state. It is a **compact list** (`.hist-list`) that fits 375px, newest first, last 20: verdict icon + word in the risk colour, "N/100", short time "dd.mm HH:MM", and the start of the text. Each entry stores `LevelKey`, so its word follows a language switch (older entries derive it from the stored risk). It offers a CSV download (every stored field) and "Clear", as a pair.
 5. **"Установить на телефон":** its own section, with the "easiest way" line and an expander holding Android / iPhone / Computer tabs. It is the only way in (`show_install_instructions` still opens the expander).
 6. **"Для специалистов / О модели"** (collapsed expander), which holds every model internal:
-   - the decision threshold (default 0.5), the model fingerprint and held-out accuracy bars;
+   - the decision threshold (default 0.5), the model fingerprint and held-out accuracy bars (with the "~2% is noise" caption);
    - for the current result:
+     - a four-cell summary row (`.tech-stats`): exact score (`risk_percent()`), number of signs, threshold, number of stacked models;
      - the risk meter, the per-model chart and model agreement;
      - the domain analysis, LR feature contributions and RF importances;
      - the learned vocabulary (`+` / `−` chips), the feature vector and text stats;
@@ -124,7 +128,7 @@ The main column is centred with `.block-container { max-width: 820px }` (about 7
 
 **Helper frames:** the PWA head, the a11y script and the scroll/focus scripts are 1px `st.iframe`s. Their element containers are taken out of the flow by CSS (`position: absolute`, 0×0), so they leave no gap and no stray mark.
 
-**Cold start:** CSS is injected first. A branded loading card (`.boot-card`, `role="status"`) then shows "Загружаем проверку…" while `train_models` runs, and is cleared afterwards.
+**Cold start:** CSS is injected first. `train_models` then loads `main`'s prebuilt `models/site_model.pkl.gz` (about a second) and only rebuilds the models when that file does not fit (fingerprint, feature schema or library versions differ; about a minute). The branded loading card (`.boot-card`, `role="status"`, "Загружаем проверку…" with an honest "can take about a minute" note; measured 22.12.2026 on a laptop: prebuilt load 1.1s including the probe re-check, fallback rebuild about 58s plus 8s of imports) is rendered before the call and cleared after it, but **fades in only after 2.5s** (`animation-delay`; hidden from screen readers until then), so on the normal fast path nobody sees it flash.
 
 ---
 
@@ -137,19 +141,19 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 - the history/batch word;
 - the share text.
 
-`pred` (threshold) never decides the wording. The same holds for the batch summary (counted by level: Опасно / Осторожно / Похоже на безопасное), the TXT/JSON report ("Verdict (as shown)" / `"verdict"`; the threshold decision only as a yes/no "at or above the threshold") and the mistakes CSV ("model said caution NN%"). Logs may keep raw `pred` ("Predicted", read by the feedback-to-training step) next to `"Verdict"`. The threshold slider applies from the next check.
+`pred` (threshold) never decides the wording. The same holds for the batch summary (counted by level: Опасно / Осторожно / Без явных признаков), the TXT/JSON report ("Verdict (as shown)" / `"verdict"`; the threshold decision only as a yes/no "at or above the threshold") and the mistakes CSV ("model said caution NN%"). Logs may keep raw `pred` ("Predicted", read by the feedback-to-training step) next to `"Verdict"`. The threshold slider applies from the next check.
 
 | Level | Icon (Lucide) | Word | Sentence | History word |
 |-------|---------------|------|----------|--------------|
-| low | `shield-check` | Похоже на безопасное | Явных признаков мошенничества не найдено. | Похоже на безопасное |
+| low | `shield-check` | Явных признаков нет | Явных признаков мошенничества не найдено — но это не гарантия. | Без явных признаков |
 | mid | `alert` | ОСТОРОЖНО | Есть подозрительные признаки. Не спешите — сначала проверьте. | Осторожно |
 | high | `shield-alert` | ОПАСНО | Это похоже на мошенничество. | Опасно |
 | critical | `siren` | ОПАСНО | Это похоже на мошенничество. | Опасно |
 
-- **Markup:** `<div id="fraud-result" class="verdict risk-{level}" role="alert|status" aria-atomic="true" tabindex="-1">`. It contains a 52px risk-colour icon tile with a white icon, the word (28/700, risk colour), the sentence (19/600, ink) and the score line "{Уровень} — N из 100" (16, ink-2).
+- **Markup:** `<div id="fraud-result" class="verdict risk-{level}" role="alert|status" aria-atomic="true" tabindex="-1">`. It contains a 52px risk-colour icon tile with a white icon, the word (30/700, risk colour), the sentence (19/600, ink) and the score line "{Уровень} — N из 100" (16, ink-2).
 - **`role`:** `alert` for high/critical, `status` for low/mid.
 - **After "Проверить":** the page scrolls to the card (`scroll_to_result`; smooth unless reduced motion) and moves focus to it. The card shows an accent focus ring only for keyboard focus (`:focus-visible`).
-- **"mid" never uses green or "safe" wording** anywhere: card, history, batch or share text.
+- **No level is ever called "safe"** («безопасно», «қауіпсіз»): a low score means "no clear signs", not a guarantee (`tests/test_fraud_logic.py` checks the words). **"mid" never uses green** anywhere: card, history, batch or share text. No result uses a green `st.success` box (`tests/test_app_streamlit.py`).
 
 ---
 
@@ -158,24 +162,27 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 - **Cards:** `st.container(key="card_*")` plus CSS on `[class*="st-key-card_"]`: surface, `--border`, `--radius-lg` (`--radius-md` on phones), padding 24/26 and `--shadow-sm`. In use: `card_input` and `card_deep`.
 - **Section title:** `section_title(icon, text, el_id=None)` gives a 36px `--subtle` icon tile and 20/700 text, with `role="heading" aria-level="2"`. Its `tone` argument is legacy and ignored.
 - **Buttons** (all ≥ 44px tall, `--radius-sm`, weight 600):
-  - **Primary (form submit):** 52px, accent fill, white 17px label, hover `--accent-hover`.
+  - **Primary (form submit):** 56px, accent fill, white 18/700 label, hover `--accent-hover`.
   - **Secondary and download:** surface fill, `--border-strong` outline, ink text, hover `--bg`.
   - **Example chips:** pill-shaped (`999px`).
   - **Button icons:** Material icons via `icon=":material/…:"`.
-- **Text area and inputs:** surface, `--border-strong` outline, `--radius-md`, 17px. On focus the border turns accent with a 2px solid accent ring.
+- **Text area and inputs:** surface, `--border-strong` outline, `--radius-md`; the message box 18px, other inputs 17px. On focus the border turns accent with a 2px solid accent ring.
 - **Selectbox:** 48px tall, 17px text, the same focus ring. Its options are ≥ 44px.
-- **Expanders:** surface, `--border`, `--radius-md`; summary 52px, weight 600, hover `--bg`. Sub-headings inside are `st.subheader(…, anchor=False)` at 18px.
+- **Expanders:** surface, `--border`, `--radius-md`; summary 52px, 16/600, hover `--bg`. Sub-headings inside are `st.subheader(…, anchor=False)` at 18px.
 - **Tabs:** only in the install section (the test relies on them). Each is 44px tall with an accent label and indicator when selected.
 - **Numbered lists:** `.todo-list` (what to do) and `.howto-step` (about). Numbers come from CSS counters in 30/28px ink circles, never from emoji keycaps.
 - **Chips:**
   - `.legend-chip` covers risk levels and highlight categories, always with a word.
   - `.feature-chip.chip-fraud / .chip-safe` show the learned words. The **`+` / `−` sign carries the meaning**; colour only repeats it; a caption explains the signs.
 - **Domain box:** surface, globe icon and the domain name, then the flags as a short list (`.domain-flags`): `alert`/`siren` icon + words, 15px `--muted`, wrapping, never pipes.
-- **Empty states** (`.empty-result`): a dashed `--border-strong` box with an icon tile and one friendly sentence. Used for "result appears here" and "Мои проверки".
+- **Empty states** (`.empty-result`): a dashed `--border-strong` box with an icon tile and one friendly 17px sentence. Used for "result appears here" and "Мои проверки".
 - **Expanders:** all three bottom expanders share one pattern: an icon slot on the left (`icon=`), the label, and a CSS chevron on the right that turns when open. Rules target `[data-testid="stExpander"] > details > summary` only, so a chart's own menu `<summary>` is untouched.
 - **Risk meter** (specialists only): `role="img"` with an aria-label, a whole-number score, a dashed threshold line and a text legend.
 - **Accuracy bars** (specialists only): `.sb-metric` rows with a name, a whole-number % and a 6px `--ink-2` bar. The final model is in `--ink`/700.
-- **Footer:** `<footer class="footer">` with the brand, `.footer-disclaimer` (14px muted, max 60ch) and the project line with the year.
+- **Advice box** (`st.container(key="advice")`): one Streamlit alert whose kind follows the level (error / warning / info), with a Material icon (`gpp_bad`, `help`, `info`).
+- **Outcome disclaimer** (`.outcome-disclaimer`, `render_disclaimer()`): 15px `--muted`, next to the outcome it qualifies (under the advice, under the batch table); never between the title and the text box. The footer repeats it for a page with no result.
+- **Specialist summary row** (`.tech-stats`): a `<dl>` of four bordered cells, 13px label and 20/700 value; two columns under 900px.
+- **Footer:** `<footer class="footer">` with the brand, `.footer-disclaimer` (15px muted, max 60ch) and the project line with the year.
 - **Icons:**
   - **Lucide SVG** via `icon(name)` (`ICON_PATHS`) for HTML: 2px stroke, `aria-hidden="true"`, always beside a word.
   - **Material icons** (`:material/…:`) for Streamlit widgets and the how-to Markdown (`help`, `check_circle`).
@@ -201,7 +208,7 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
    - the menu button.
 
    The help "?" icon and the slider thumb are drawn at 24px, with an invisible `::after` hit area of 44px (`inset: -10px`).
-5. **Visible focus everywhere:** a 3px solid `--accent` outline with a 2px offset on links, buttons, tabs, radios, checkboxes, switches, sliders, summaries, inputs, selects and anything with `tabindex`. Text fields use the accent border plus a 2px ring. Language pills show the ring on the label through `:has(input:focus-visible)`.
+5. **Visible focus everywhere:** a 3px solid `--accent` outline with a 2px offset on links, buttons, tabs, radios, checkboxes, switches, sliders, summaries, inputs, selects and anything with `tabindex`. Text fields and selects use the accent border plus a 2px ring (the tiny input inside a select has no outline of its own). Language pills show the ring on the label through `:has(input:focus-visible)`.
 6. **Reduced motion:** under `prefers-reduced-motion: reduce`:
    - all animations and transitions collapse to 0.01ms;
    - the loading bar stops;
@@ -244,6 +251,10 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 - Text below 4.5:1 (e.g. the old `#94a3b8`), or `--muted` on `--subtle`
 - Raw hex in new components; use the tokens (exceptions are listed above)
 - Decimal percentages, or a second copy of the risk number in the main flow
+- Calling a message "safe" / «безопасно» / «қауіпсіз», or a green success box on a result
+- Advice that disagrees with the coloured level (e.g. reassuring text under a yellow "ОСТОРОЖНО" card); use `advice_key()`
+- Main-column text below 15px, or a message box/button smaller than the readability floor
+- Purple/pink AI gradients, playful or "clay" styling
 - ML internals (weights, vectors, accuracy, threshold, reports) outside "Для специалистов"
 - Hard-coded English or facts that drift (model count, dataset size); derive from code and update all three languages and the README together
 
@@ -252,10 +263,12 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 ## Pre-delivery checklist
 
 - [ ] Uses the `:root` tokens; any new off-token colour is listed above with a reason
-- [ ] Verdict wording and colour come from `risk_level`, through `VERDICT_BY_LEVEL`
+- [ ] Verdict wording and colour come from `risk_level`, through `VERDICT_BY_LEVEL`; the advice from `advice_key()`; no "safe" wording
+- [ ] Main-column text ≥ 15px; message box 18px; button 56px
 - [ ] No emoji as icons; every status shows icon + word + colour
 - [ ] Targets ≥ 44px (small visuals get a 44px `::after` hit area); inputs ≥ 16px
 - [ ] Contrast ≥ 4.5:1 for text and ≥ 3:1 for control outlines
 - [ ] Visible accent focus; `prefers-reduced-motion` respected
 - [ ] Works at 375px and 1280px with no horizontal scroll; Kazakh letters render
-- [ ] New strings exist in KZ, RU and EN; `python -m pytest` passes
+- [ ] The text box and "Проверить сообщение" are visible without scrolling at 1440×900 and 390×844
+- [ ] New strings exist in KZ, RU and EN; facts match the code (6 models + stacker: LR, RF, GB, TF-IDF/NB, char n-gram LR, MLP); `python -m pytest` passes

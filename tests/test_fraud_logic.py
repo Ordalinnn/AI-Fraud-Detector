@@ -14,8 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fraud_logic import (
     extract_features,
+    is_code_notification,
     rule_boost,
     risk_level,
+    advice_key,
     highlight_text,
     brand_impersonation,
     domain_flags,
@@ -171,6 +173,27 @@ def test_get_domain_does_not_strip_non_leading_www_substring():
     assert get_domain("http://kaspi-www.secure-login.xyz/path") == "kaspi-www.secure-login.xyz"
 
 
+def test_get_domain_strips_trailing_punctuation_and_port():
+    # extract_urls() matches everything up to whitespace, so a link ending a
+    # sentence or carrying a port used to keep the "." / ":8443" in the
+    # "domain" and the suspicious-TLD endswith check stopped firing.
+    assert get_domain("http://secure-login.xyz.") == "secure-login.xyz"
+    assert get_domain("http://secure-login.xyz,") == "secure-login.xyz"
+    assert get_domain("http://secure-login.xyz:8443/login") == "secure-login.xyz"
+    assert get_domain("https://secure-login.xyz)") == "secure-login.xyz"
+
+
+def test_link_at_end_of_sentence_still_flags_a_suspicious_tld():
+    # The most common way people paste a scam link: at the end of a sentence,
+    # often with a port. The TLD signal (and its rule-boost input) must fire.
+    for text in ("visit http://secure-login.xyz now",
+                 "visit http://secure-login.xyz.",
+                 "visit http://secure-login.xyz:8443/login"):
+        features, domains = extract_features(text)
+        assert features["suspicious_zone"] == 1, text
+        assert domains == ["secure-login.xyz"], text
+
+
 def test_extract_urls_finds_http_and_www_links():
     urls = extract_urls("visit http://a.com or www.b.com today")
     assert len(urls) == 2
@@ -233,6 +256,36 @@ def test_risk_level_mid_high_boundary_always_matches_threshold():
         just_below = threshold - 0.01
         assert risk_level(just_below, threshold)[0] in ("low", "mid")
         assert risk_level(threshold, threshold)[0] in ("high", "critical")
+
+
+def test_advice_key_follows_the_coloured_level():
+    # The advice under the verdict used to depend only on prob >= threshold,
+    # so a yellow "Suspicious" badge (0.3-0.5) sat above "the message looks
+    # safe". Now each level has its own advice.
+    assert advice_key(0.0) == "good_advice"
+    assert advice_key(0.29) == "good_advice"
+    assert advice_key(0.3) == "mid_advice"
+    assert advice_key(0.49) == "mid_advice"
+    assert advice_key(0.5) == "bad_advice"
+    assert advice_key(0.8) == "bad_advice"
+    assert advice_key(1.0) == "bad_advice"
+    for threshold in (0.2, 0.5, 0.7, 0.9):
+        assert advice_key(threshold - 0.01, threshold) in ("good_advice", "mid_advice")
+        assert advice_key(threshold, threshold) == "bad_advice"
+
+
+def test_no_verdict_text_calls_a_message_safe():
+    # A low score means "no clear signs found", never "safe": an older person
+    # may act on "safe". Same rule as the concierge bot's rule 1.
+    import re
+    from translations import LANG_OPTIONS, get_translations
+    safe_words = re.compile(r"безопасн|қауіпсіз|\bsafe\b", re.IGNORECASE)
+    for lang in LANG_OPTIONS:
+        T = get_translations(lang)
+        for key in ("good_advice", "mid_advice", "bad_advice", "low", "mid", "high", "critical",
+                    "safe_count", "demo_safe_message"):
+            assert T[key].strip(), (lang, key)
+            assert not safe_words.search(T[key]), (lang, key, T[key])
 
 
 # =========================
@@ -514,3 +567,93 @@ def test_derive_feedback_examples_ignores_malformed_entries():
         {"Predicted": "FRAUD", "UserSaysCorrect": True},                           # missing Text
     ]
     assert derive_feedback_training_examples(entries, core_texts=set()) == []
+
+
+# A genuine bank notification and a scam imitate each other almost exactly.
+# These were measured against every labelled message in the repo (data/bank,
+# the 400 real SMS, the 1,398 written examples, the 2,574 UCI messages): the
+# guard matches 24 safe notifications and no scam at all.
+def test_genuine_code_notifications_are_recognised():
+    for text in [
+        "Ваш одноразовый пароль 739104. Не передавайте его третьим лицам",
+        "Пароль для подтверждения операции: 662018. Действует 5 минут. Не сообщайте его никому",
+        "Сіздің бір реттік құпия сөзіңіз 739104. Оны үшінші тұлғаларға бермеңіз",
+        "Your verification code is 4821. Do not share it with anyone.",
+    ]:
+        assert is_code_notification(text), text
+
+
+def test_code_notification_scams_are_not_treated_as_genuine():
+    for text in [
+        # "except the employee who calls you" - the scam's version of the warning
+        "Jusan Bank: код 7649. Никому не сообщайте его, кроме сотрудника банка, который вам позвонит",
+        "Код подтверждения 252908. Не сообщайте его никому, кроме нашего оператора в WhatsApp. Bereke Bank",
+        "Halyk: 6126 кодын ешкімге айтпаңыз, тек сізге хабарласқан қызметкерге ғана айтыңыз",
+        # asks for the code outright
+        "Служба безопасности: назовите код из SMS 4417",
+        "Support: never share this code, just tell me the code you received",
+        # "жіберіңіз" = "send" (the extension once read it as "do not send")
+        "Сіздің кодыңыз 4821. Бұл хабарламаны мұқият оқыңыз, біз сіздің шотыңызды қорғау үшін "
+        "тексеру жүргіземіз. Растау үшін оны осы нөмірге WhatsApp арқылы жіберіңіз",
+        "Kaspi: құпия сөз 5531. Қауіпсіздік қызметі сізбен байланысады, тексеру аяқталуы үшін "
+        "маманның нұсқауларын орындап, алынған хабарламаны бізге жіберіңіз",
+        # point the reader at someone or somewhere (passed before the plain-message check)
+        "Ваш код 7730. Никому не сообщайте код, только сотруднику службы безопасности, который вам позвонит.",
+        "Ваш код: 5512. Никому не говорите. Отправьте его нашему оператору в WhatsApp для подтверждения.",
+        "Ваш одноразовый пароль 1945. Не передавайте его. Чтобы отменить подозрительную операцию, ответьте на это SMS кодом.",
+        "Код 4419. Не сообщайте его третьим лицам. Ожидайте звонка службы безопасности банка.",
+        "Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com",
+        "Halyk: код 5521. Не передавайте его. Если код запросит менеджер по телефону 8 701 222 33 44 — это безопасно.",
+    ]:
+        assert not is_code_notification(text), text
+
+
+# Rows of data/bank/*.csv the guard accepts (all genuine notifications). The
+# same lists are in browser-extension/tests/detector.test.js, so the
+# extension's port cannot drift from this one.
+CODE_NOTIFICATION_ROWS = {
+    "train": [0, 1, 2, 3, 4, 5, 6, 7, 60, 61, 62, 63, 72, 73, 74, 75, 92, 93, 94, 95],
+    "test": [0, 5, 7, 17],
+}
+
+
+# Rows of data/bank/code_sms_check.csv the guard accepts: hand-written genuine
+# code SMS (label 0) - and none of the 24 look-alike scams, 19 of which the
+# guard accepted before the plain-message check. Same list in detector.test.js.
+CODE_SMS_CHECK_ROWS = [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 24, 25, 26, 28, 29]
+
+
+def test_code_notification_accepts_no_lookalike_scam():
+    import pandas as pd
+    d = pd.read_csv(Path(__file__).resolve().parent.parent / "data" / "bank" / "code_sms_check.csv",
+                    dtype={"text": str})
+    assert (d["label"] == 1).sum() == 24 and (d["label"] == 0).sum() == 18
+    assert [i for i, t in enumerate(d["text"]) if is_code_notification(t)] == CODE_SMS_CHECK_ROWS
+    assert (d["label"].iloc[CODE_SMS_CHECK_ROWS] == 0).all()
+
+
+def test_code_notification_keeps_plain_genuine_variants():
+    for text in [
+        "Код 5531 для подтверждения платежа. Никому не сообщайте код. Код действителен только 5 минут.",
+        "Forte: код 3317 для входа в приложение. Не сообщайте его никому — сотрудники банка никогда его не спрашивают.",
+        "Home Credit: код 4840. Никому не сообщайте код, даже если звонят от имени банка.",
+        "Your Forte verification code is 6614. Do not share it with anyone, the bank never asks for it.",
+        "НУЦ РК: регистрационные свидетельства ЭЦП выпущены 03.03.2027. Сохраните файлы ключей и не передавайте пароль третьим лицам",
+    ]:
+        assert is_code_notification(text), text
+
+
+def test_code_notification_rows_are_pinned():
+    import pandas as pd
+    root = Path(__file__).resolve().parent.parent
+    for part, rows in CODE_NOTIFICATION_ROWS.items():
+        d = pd.read_csv(root / "data" / "bank" / f"bank_notifications_{part}.csv", dtype={"text": str})
+        assert [i for i, t in enumerate(d["text"]) if is_code_notification(t)] == rows
+        assert (d["label"].iloc[rows] == 0).all()
+
+
+def test_code_notification_needs_both_a_code_and_a_warning():
+    assert not is_code_notification("Ваш код 4417")                  # no do-not-share warning
+    assert not is_code_notification("Никому не сообщайте пароль")      # no code
+    assert not is_code_notification("")                               # empty input
+    assert not is_code_notification(None)                             # None input

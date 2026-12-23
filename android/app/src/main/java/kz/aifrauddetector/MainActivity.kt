@@ -42,11 +42,14 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         store = Store(this)
         Alerts.ensureChannel(this)
+        Scorer.warmUp(this)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(20), px(24), px(20), px(32))
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        // Since Android 15 a screen also lies under the system bars and the
+        // title bar; this keeps our texts out from under them.
+        setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(root) })
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -74,8 +77,23 @@ class MainActivity : Activity() {
         val on = listenerEnabled()
         text(getString(if (on) R.string.status_on else R.string.status_off), size = 18f, bold = true,
             color = if (on) GREEN else RED)
+        // Android 15 hides messages with a one-time code from other apps, and
+        // takes a scammer's "tell us the code 4821" for one too.
+        if (on && Build.VERSION.SDK_INT >= 35) text(getString(R.string.hidden_messages), muted = true)
         if (!on) button(getString(R.string.btn_grant_access)) {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        // Since Android 13 an app installed from a file can't be given this
+        // access at first. The menu item that allows it appears only after
+        // the phone has refused once, so the hint comes second.
+        if (!on && Build.VERSION.SDK_INT >= 33) {
+            text(getString(R.string.restricted_hint))
+            button(getString(R.string.btn_app_info)) {
+                // Android looks up the refusal by the app's number: without
+                // "uId" the menu item was missing on Android 13.
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null)).putExtra("uId", applicationInfo.uid))
+            }
         }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -134,11 +152,15 @@ class MainActivity : Activity() {
             val t = input.text.toString()
             if (t.isNotBlank()) {
                 val r = Scorer.get(this).analyze(t)
-                val fraud = r.probability >= store.sensitivity.threshold
-                result.text = getString(R.string.manual_result, Math.round(r.probability * 100),
-                    getString(if (fraud) R.string.verdict_fraud else R.string.verdict_safe)) +
-                    if (r.suspiciousWords.isNotEmpty()) "\n" + getString(R.string.words_label) + " " +
-                        r.suspiciousWords.joinToString(", ") else ""
+                val fraud = store.sensitivity.warns(r)
+                result.text = buildString {
+                    append(getString(R.string.manual_result, Math.round(r.probability * 100),
+                        getString(if (fraud) R.string.verdict_fraud else R.string.verdict_safe)))
+                    if (r.suspiciousWords.isNotEmpty()) append("\n").append(getString(R.string.words_label))
+                        .append(" ").append(r.suspiciousWords.joinToString(", "))
+                    if (r.codeNotification) append("\n\n").append(getString(R.string.note_code_notification))
+                    if (r.warningLanguage) append("\n\n").append(getString(R.string.note_warning_language))
+                }
                 result.setTextColor(if (fraud) RED else GREEN)
                 wrong.visibility = View.VISIBLE
                 wrong.setOnClickListener {
@@ -201,6 +223,7 @@ class MainActivity : Activity() {
             append(a.app).append(":\n«").append(a.text).append("»\n\n")
             if (a.words.isNotEmpty()) append(getString(R.string.words_label)).append(" ")
                 .append(a.words.joinToString(", ")).append("\n\n")
+            if (a.warningLanguage) append(getString(R.string.note_warning_language)).append("\n\n")
             append(getString(R.string.alert_advice)).append("\n\n").append(getString(R.string.web_note))
         }
         AlertDialog.Builder(this)
@@ -224,7 +247,7 @@ class MainActivity : Activity() {
         val text = getString(R.string.demo_text)
         val r = Scorer.get(this).analyze(text)
         val a = Store.Alert(id = DEMO_ID, time = System.currentTimeMillis(), app = "SMS (demo)", text = text,
-            probability = r.probability, words = r.suspiciousWords)
+            probability = r.probability, words = r.suspiciousWords, warningLanguage = r.warningLanguage)
         store.addAlert(a)
         Alerts.show(this, a)
         render()

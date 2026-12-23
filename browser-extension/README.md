@@ -25,6 +25,10 @@ entirely on your device — no server, no network request, no data collection.
 - **Disguised text** ("к0д", Latin look-alike letters, "к о д ы", invisible
   characters) is undone before the model reads it (`normalize.js`, same
   algorithm as the site and the Android app) and shown as a warning sign.
+- **Russian and Kazakh in Latin letters** ("Vasha karta zablokirovana",
+  "Sizdiñ kartañız buğattaldı") are read as Cyrillic, as on the site
+  (`normalize.js` `detransliterate`, a port of `translit.py`); English is
+  never converted.
 - **Language switcher** (🇰🇿 KZ / 🇷🇺 RU / 🇬🇧 EN) in the popup header. Until
   you pick one, the browser's language is used.
 
@@ -51,7 +55,7 @@ boundaries and rounding).
 
 How we know they are the same:
 
-- `tests/ensemble.test.js` — on ~4,500 texts (the whole training set, real
+- `tests/ensemble.test.js` — on 5,000+ texts (the whole training set, real
   SMS, disguised scams, tricky Unicode) every feature is identical to
   Python, every model's probability and the final one differ from
   scikit-learn by < 10⁻⁹, and the shown percentage is the same text;
@@ -102,7 +106,8 @@ batches and caches results (WhatsApp redraws messages when you scroll).
 - `ensemble_model.json` + `ensemble.js` — the website's model (5 models +
   stacker), run on the device.
 - `scorer.js` — the character n-gram model inside it (also the Android app's model).
-- `normalize.js` — undoes disguises before the model and the rules read text.
+- `normalize.js` — undoes disguises before the model and the rules read text,
+  and turns Latin-letter Russian/Kazakh into Cyrillic (`detransliterate`).
 - `mistakes.js` — "the model is wrong" reports and their CSV export.
 - `content.js` / `content.css` — automatic checks in WhatsApp Web, Telegram
   Web and Gmail, and the red label.

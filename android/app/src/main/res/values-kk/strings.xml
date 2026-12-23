@@ -2,8 +2,11 @@
 <resources>
     <string name="subtitle">Кіріс хабарламаларды алаяқтыққа тікелей телефонда тексереді.</string>
     <string name="status_on">✅ Қорғаныс қосулы</string>
+    <string name="hidden_messages">Кейбір хабарламаларды, көбіне цифрлық коды барларын, Android қосымшалардан жасыруы мүмкін. Хабарлама күдікті болса, бірақ ескерту келмесе, оны төмендегі тексеру өрісіне қойыңыз.</string>
     <string name="status_off">❌ Хабарландыруларға рұқсат керек</string>
     <string name="btn_grant_access">Хабарландыруларға рұқсат беру</string>
+    <string name="restricted_hint">Телефон «Шектелген параметрлер» немесе «Қолданбаға рұқсат берілмеді» деп жазып тұр ма? Android дүкеннен тыс орнатылған қосымшалардан осылай қорғайды. Қосымша туралы ақпаратты ашыңыз, жоғарғы оң жақтағы ⋮ белгісін, содан кейін «Шектелген параметрлерге рұқсат беру» дегенді басыңыз да, рұқсатты қайта қосыңыз.\n\n⚠️ Мұны бейтаныс адамның өтінішімен ешқашан жасамаңыз: алаяқтар телефонға осылай қол жеткізеді.</string>
+    <string name="btn_app_info">Қосымша туралы ақпарат</string>
     <string name="status_notif_blocked">Қосымшаға хабарландыру көрсетуге тыйым салынған — ескертулер көрінбейді.</string>
     <string name="btn_allow_notifications">Хабарландыруларға рұқсат ету</string>
     <string name="battery_title">Телефон тексеруді фонда өшіріп тастамауы үшін қосымшаға батарея шектеуінсіз жұмыс істеуге рұқсат беріңіз.</string>
@@ -11,8 +14,8 @@
     <string name="btn_demo">Ескерту үлгісін көрсету</string>
     <string name="sensitivity_title">Сезімталдық</string>
     <string name="sens_high">Жоғары — ескерту көп, қате дабыл жиірек</string>
-    <string name="sens_normal" formatted="false">Қалыпты — алаяқтықтың ~93%-ын ұстайды, 100 қалыпты хабарламаға ~1 қате</string>
-    <string name="sens_low">Тек айқын жағдайлар — 1000-ға ~2 қате, бірақ көбірек өткізіп жібереді</string>
+    <string name="sens_normal" formatted="false">Қалыпты — сынақта алаяқтықтың ~95%-ын ұстайды, 1000 қалыпты SMS-ке ~4 қате</string>
+    <string name="sens_low" formatted="false">Тек айқын жағдайлар — сынақта ~83%-ын ұстайды, 1000-ға ~2 қате</string>
     <string name="apps_title">Қай қосымшаларды тексеру керек</string>
     <string name="app_group_other">Басқа мессенджерлер (Viber, Instagram, Messenger, Signal, imo)</string>
     <string name="manual_title">Мәтінді қолмен тексеру</string>
@@ -22,6 +25,8 @@
     <string name="verdict_fraud">алаяқтыққа ұқсайды</string>
     <string name="verdict_safe">алаяқтық белгілері аз</string>
     <string name="words_label">Күдікті сөздер:</string>
+    <string name="note_code_notification">Бұл нағыз банк хабарламасына ұқсайды: онда бір реттік код бар және оны ешкімге бермеу туралы ескерту бар. Кодты ешкімге жібермеңіз — нағыз банк оны телефон немесе чат арқылы сұрамайды.</string>
+    <string name="note_warning_language">Алаяқтар туралы ескертуге ұқсайды. Алаяқтар да хабарламаларын осылай бастайды: бірдеңе сұраса (ақша, код, сілтеме, қосымша, қоңырау) — бұл алдау; ештеңе сұрамаса — кәдімгі ескерту.</string>
     <string name="alerts_title">Соңғы ескертулер</string>
     <string name="alerts_empty">Әзірге ескерту болған жоқ.</string>
     <string name="btn_clear">Тізімді тазалау</string>

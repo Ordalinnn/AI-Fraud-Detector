@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 import zipfile
 import numpy as np
@@ -13,16 +14,12 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 import base64
-from sklearn.model_selection import GroupShuffleSplit
-from sklearn.metrics import (
-    accuracy_score, confusion_matrix, f1_score, precision_score,
-    recall_score, roc_auc_score,
-)
 import importlib
 import re
 import sys
 import text_normalize
 import mistakes
+import deep_analysis
 import fraud_logic
 import fraud_model
 import speech
@@ -38,7 +35,7 @@ def _reload_changed_local_modules():
     # In dependency order. If any changed, reload it and everything after it
     # (fraud_logic does `from text_normalize import ...`, so it must be
     # reloaded to pick up a new text_normalize).
-    mods = (text_normalize, mistakes, fraud_logic, fraud_model, speech, translations)
+    mods = (text_normalize, mistakes, fraud_logic, fraud_model, speech, deep_analysis, translations)
     changed = False
     for mod in mods:
         mod = sys.modules.get(mod.__name__, mod)
@@ -61,8 +58,9 @@ def _reload_changed_local_modules():
 _reload_changed_local_modules()
 fm = fraud_model
 from fraud_logic import (
-    domain_flags, extract_features, risk_level, risk_percent, highlight_text,
-    sanitize_for_csv,
+    domain_flags, extract_features, risk_level, risk_percent, advice_key, highlight_text,
+    sanitize_for_csv, is_code_notification, CODE_NOTIFICATION_CAP,
+    has_warning_language,
 )
 from translations import LANG_OPTIONS, LANG_LABELS, OLD_LANG_MAP, DEFAULT_LANG, get_translations
 
@@ -329,7 +327,40 @@ def build_extension_zip(fingerprint: tuple = ()) -> bytes:
 # persisted (e.g. a mounted volume) without editing code.
 DATA_DIR = Path("session_data")
 FEEDBACK_FILE = Path("feedback.json")
+# Retention limits. Both files are written by every visitor and neither used to
+# be bounded, so a long-running public deployment grew without limit AND kept
+# people's messages forever. History keeps the newest N checks per session, the
+# shared feedback file keeps the newest N rows, and history files belonging to
+# sessions that never came back are deleted after a month.
+MAX_HISTORY_ENTRIES = 50
+MAX_FEEDBACK_ENTRIES = 5000
+HISTORY_RETENTION_DAYS = 30
 _feedback_lock = threading.Lock()
+_prune_done = False
+
+def _prune_old_history(directory=DATA_DIR, days=HISTORY_RETENTION_DAYS):
+    """Deletes history files last written more than `days` days ago and returns
+    how many were removed. Runs once per process (at import) so a redeploy does
+    not rescan the folder on every rerun."""
+    global _prune_done
+    if _prune_done:
+        return 0
+    _prune_done = True
+    cutoff = time.time() - days * 86400
+    removed = 0
+    try:
+        for path in Path(directory).glob("history_*.json"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                logger.warning("Failed to prune %s", path, exc_info=True)
+    except OSError:
+        logger.warning("Failed to scan %s for old history files", directory, exc_info=True)
+    return removed
+
+_prune_old_history()
 
 def _session_id():
     """A random id generated once per browser session (not per rerun),
@@ -342,12 +373,20 @@ def _history_file():
     return DATA_DIR / f"history_{_session_id()}.json"
 
 def _load_json(path):
+    """Reads a JSON list. Anything unreadable, corrupt, or not a list is
+    treated as empty: these files are written only by this app, but a partial
+    restore or an operator edit must not turn the next feedback click into an
+    unhandled AttributeError."""
     if path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             logger.warning("Failed to read/parse %s, treating as empty", path, exc_info=True)
             return []
+        if not isinstance(data, list):
+            logger.warning("%s did not contain a JSON list, treating as empty", path)
+            return []
+        return data
     return []
 
 def _atomic_write_json(path, data):
@@ -364,22 +403,25 @@ def _atomic_write_json(path, data):
 def load_history():
     """Loads this browser session's own past analysis results, so the
     History tab survives an app restart/rerun without ever showing another
-    visitor's data."""
-    return _load_json(_history_file())
+    visitor's data. Only the newest MAX_HISTORY_ENTRIES are kept."""
+    return _load_json(_history_file())[-MAX_HISTORY_ENTRIES:]
 
 def save_history(history):
-    """Writes this session's full history list back to its own file.
-    Called after every analysis and after clearing history."""
-    _atomic_write_json(_history_file(), history)
+    """Writes this session's history list back to its own file, keeping only
+    the newest MAX_HISTORY_ENTRIES entries so the file - and the server disk
+    behind it - cannot grow without limit. Called after every analysis and
+    after clearing history."""
+    _atomic_write_json(_history_file(), list(history)[-MAX_HISTORY_ENTRIES:])
 
 def append_feedback_entry(entry):
     """Appends one "was this correct?" entry to the shared feedback.json
     under a lock, re-reading the file first so a concurrent submission from
-    another session in between isn't lost."""
+    another session in between isn't lost. Only the newest
+    MAX_FEEDBACK_ENTRIES rows are kept."""
     with _feedback_lock:
         current = _load_json(FEEDBACK_FILE)
         current.append(entry)
-        _atomic_write_json(FEEDBACK_FILE, current)
+        _atomic_write_json(FEEDBACK_FILE, current[-MAX_FEEDBACK_ENTRIES:])
 
 # =========================
 # DEEP ANALYSIS (optional, external — sends text to the Anthropic API)
@@ -391,14 +433,11 @@ def append_feedback_entry(entry):
 #   .streamlit/secrets.toml -> ANTHROPIC_API_KEY = "sk-ant-..."
 # (never commit that file — it's already in .gitignore) or the
 # ANTHROPIC_API_KEY environment variable for non-Streamlit-Cloud hosts.
-DEEP_ANALYSIS_MODEL = "claude-haiku-4-5-20251001"
-# A per-session cooldown (not a hard rate limit — this is a single-instance
-# prototype with no shared request store) so a user can't burn through API
-# quota by mashing the button; each click still costs a real Anthropic API call.
-DEEP_ANALYSIS_COOLDOWN_SECONDS = 15
-# Without an explicit timeout a hung network connection could leave the
-# Streamlit script (and the user's spinner) stuck indefinitely.
-DEEP_ANALYSIS_TIMEOUT_SECONDS = 30.0
+# The prompt building, response handling and cooldown live in
+# deep_analysis.py (no Streamlit import) so they are unit-tested - see
+# tests/test_deep_analysis.py. Only the cooldown length is needed here, for the
+# caption under the button.
+DEEP_ANALYSIS_COOLDOWN_SECONDS = deep_analysis.DEEP_ANALYSIS_COOLDOWN_SECONDS
 
 def get_anthropic_api_key():
     """Reads the API key from Streamlit secrets first, then the
@@ -416,32 +455,12 @@ def get_anthropic_api_key():
     return os.environ.get("ANTHROPIC_API_KEY")
 
 def run_deep_analysis(text, lang_name):
-    """Sends the message to Claude for a genuine reasoning-based second
-    opinion (not keyword matching): what manipulation tactics it uses, if
-    any, and whether it looks like a real scam pattern. Returns the
-    response text. Raises on any failure — the caller is responsible for
-    catching and showing a friendly error, since network/API issues are
-    expected here (rate limits, missing key, no internet)."""
-    import anthropic
-
-    api_key = get_anthropic_api_key()
-    if not api_key:
-        raise RuntimeError("no_api_key")
-
-    client = anthropic.Anthropic(api_key=api_key, timeout=DEEP_ANALYSIS_TIMEOUT_SECONDS)
-    prompt = (
-        f"You are a fraud-detection assistant. Analyze the following message for signs "
-        f"of a scam. Respond in {lang_name}, in 3-5 concise sentences: name the specific "
-        f"manipulation tactics you notice (if any), say whether this matches a real-world "
-        f"scam pattern, and what the recipient should do. If it looks safe, say so plainly "
-        f"and explain why.\n\nMessage to analyze:\n\"\"\"\n{text}\n\"\"\""
-    )
-    response = client.messages.create(
-        model=DEEP_ANALYSIS_MODEL,
-        max_tokens=400,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    return response.content[0].text
+    """Second opinion from Claude for this message. Delegates to
+    deep_analysis.analyse(), which builds the injection-hardened prompt (the
+    message is data between fixed markers, never part of the instructions) and
+    raises DeepAnalysisError for the two expected failures; network/API errors
+    propagate, and the caller shows a friendly message for all of them."""
+    return deep_analysis.analyse(text, lang_name, get_anthropic_api_key())
 
 # =========================
 # LANGUAGE
@@ -2616,6 +2635,15 @@ _RELATIVE_RE = re.compile(
     r"mum\b|mom\b|dad\b|son\b|daughter|grandm|grandp|relative)", re.IGNORECASE)
 
 
+# Actions the level's advice text (advice_key) already spells out, so the
+# numbered list under it does not repeat them.
+ADVICE_SAYS = {
+    "bad_advice": ("act_link", "act_code", "act_money", "act_bank", "act_block"),
+    "mid_advice": ("act_verify", "act_code"),
+    "good_advice": ("act_safe_doubt",),
+}
+
+
 def advice_actions(level, features, text):
     """Pure helper (never changes the score): the 2-4 "what to do now"
     translation keys for a result, picked from the risk level and the
@@ -2725,8 +2753,9 @@ def render_risk_meter(prob, threshold, title, score_label="", threshold_label=""
 # What changed after the jury review (09.10.2026), and why:
 #   - Measured on the SAME held-out messages, the old plain average of 4
 #     models was worse than its best member (TF-IDF+NB) - the three
-#     keyword-feature models outvoted it. Now 5 base models (adding a
-#     character n-gram model) are combined by a logistic-regression stacker
+#     keyword-feature models outvoted it. Now 6 base models (adding a
+#     character n-gram model and, on 31.10.2026, a small neural network on
+#     the same n-grams) are combined by a logistic-regression stacker
 #     that learns each model's weight from out-of-fold predictions; the rule
 #     boost is one more stacker input instead of a hand-set +30%.
 #   - The sidebar used to show each model's ordinary cross-validation
@@ -2735,59 +2764,54 @@ def render_risk_meter(prob, threshold, title, score_label="", threshold_label=""
 #     now comes from one grouped held-out test, the same for every model.
 #   - A small sample of REAL messages (data/external/real_train_sample.csv)
 #     is added to training; the stacker's output is a calibrated probability.
-EVAL_TEST_SIZE = fm.EVAL_TEST_SIZE
 
 # Real messages (UCI SMS Spam Collection sample) appended after the
 # hand-written core and vetted feedback. Kept separate from `data` so the
 # methodology numbers can say exactly how many examples are real.
 real_training_examples = fm.load_real_training_sample()
-training_data = training_data + real_training_examples
+# Genuine-format bank notifications + look-alike scams (data/bank/,
+# scripts/make_bank_notifications.py): without them real bank SMS such as
+# "Ваш код для входа ...: 4821. Никому не сообщайте его" scored as fraud.
+bank_training_examples = fm.load_bank_notifications()
+# Scam schemes from Kazakhstan news 2025-2026 + genuine eGov/1414/ЭЦП/Kazpost
+# notices and family chat (data/schemes/, scripts/make_kz_schemes.py): without
+# them "Скинь 80 тысяч, пожалуйста, вечером верну" passed and a real 1414
+# permit-expiry SMS scored 99 %.
+schemes_training_examples = fm.load_kz_schemes()
+# Everyday family chat + "it's me, send money" scams written the same way
+# (data/family/, scripts/make_family_messages.py): without them "Мама, привет!
+# Я сегодня задержусь на тренировке, приду к восьми. Купи, пожалуйста, хлеб."
+# scored 61 % and "Мам, срочно перезвони ... по поводу дачи" 90 %.
+family_training_examples = fm.load_family_messages()
+training_data = (training_data + real_training_examples + bank_training_examples
+                 + schemes_training_examples + family_training_examples)
 # Identifies the exact training set; the extension's model file carries the
 # same value (shown in both UIs, checked by tests/test_extension_ensemble.py).
 MODEL_FINGERPRINT = fm.training_fingerprint([t for t, _ in training_data], [label for _, label in training_data])
 
 
 @st.cache_resource(show_spinner=False)
-def train_models(feature_schema, n_examples):
-    """`feature_schema` and `n_examples` aren't used in the body - they exist
-    so the cache key changes whenever extract_features()'s output shape or
-    the training set changes (st.cache_resource only invalidates on this
-    function's own source changing, not on a helper it calls)."""
+def train_models(feature_schema, fingerprint):
+    """The production model plus the numbers the sidebar shows (see
+    fm.train_site_model: the jury test, then the model trained on
+    everything).
+
+    Normally loaded in under half a second from models/site_model.pkl.gz,
+    which scripts/export_extension_model.py builds in the same run as the
+    extension's model. Training here at every start took ~30 s of four CPUs,
+    and on 20.12.2026 Streamlit Cloud throttled the app for it. If the file
+    is missing or was built for other training data, features, code or
+    library versions (fm.load_site_model), the model is trained here as
+    before - slower, the same numbers.
+
+    The arguments are the cache key: a new training set or feature list
+    gives a new model without restarting the server."""
+    prebuilt = fm.load_site_model(fingerprint, feature_schema)
+    if prebuilt is not None:
+        return prebuilt
     texts = [text for text, _ in training_data]
     y = np.array([label for _, label in training_data])
-    feats = fm.featurise(texts)
-    groups = fm.template_groups(texts)
-
-    # 1) Honest held-out evaluation on a throwaway copy: group-aware 80/20
-    #    split so no variant of a test template is ever trained on.
-    splitter = GroupShuffleSplit(n_splits=1, test_size=EVAL_TEST_SIZE, random_state=fm.MODEL_RANDOM_STATE)
-    tr, te = next(splitter.split(feats, y, groups))
-    eval_model = fm.FraudEnsemble().fit([texts[i] for i in tr], y[tr], feats.iloc[tr], groups[tr])
-    s = eval_model.score([texts[i] for i in te], feats.iloc[te])
-    y_te = y[te]
-    preds = (s["final"] >= 0.5).astype(int)
-    metrics = {fm.MODEL_DISPLAY_NAMES[k]: round(accuracy_score(y_te, (s[k] >= 0.5).astype(int)) * 100, 1)
-               for k in fm.BASE_MODELS + ["final"]}
-    eval_report = {
-        "n_train": int(len(tr)),
-        "n_test": int(len(te)),
-        "n_template_groups": int(len(set(groups.tolist()))),
-        "n_examples": int(len(texts)),
-        "n_real_examples": int(len(real_training_examples)),
-        "ensemble": {
-            "accuracy": round(accuracy_score(y_te, preds) * 100, 1),
-            "precision": round(precision_score(y_te, preds, zero_division=0) * 100, 1),
-            "recall": round(recall_score(y_te, preds, zero_division=0) * 100, 1),
-            "f1": round(f1_score(y_te, preds, zero_division=0) * 100, 1),
-            "roc_auc": round(roc_auc_score(y_te, s["final"]) * 100, 1),
-        },
-        "confusion_matrix": confusion_matrix(y_te, preds).tolist(),
-    }
-
-    # 2) Production model trained on everything.
-    model = fm.FraudEnsemble().fit(texts, y, feats, groups)
-    eval_report["stacker_weights"] = {k: round(v, 3) for k, v in model.weights.items()}
-    return model, metrics, eval_report
+    return fm.train_site_model(texts, y, n_written=len(data), n_real_examples=len(real_training_examples))
 
 
 # =========================
@@ -2832,7 +2856,8 @@ st.markdown("""
 /* ---------- Base & type ---------- */
 html, body, .stApp, button, input, textarea, select { font-family: var(--font) !important; }
 .stApp { background: var(--bg); color: var(--ink); line-height: 1.55; }
-[data-testid="stHeader"] { background: rgba(246,244,239,.9); }
+/* Transparent: the 64px header floats over the logo and language switch. */
+[data-testid="stHeader"] { background: transparent; }
 /* One calm reading column (~760px of content) - input, verdict, advice. */
 .block-container { padding-top: 1.5rem; padding-bottom: 4rem; max-width: 820px; }
 [data-testid="stMain"] h1, [data-testid="stMain"] h2, [data-testid="stMain"] h3,
@@ -2868,7 +2893,12 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
     max-width: 560px; margin: 12vh auto 0; display: flex; gap: 18px; align-items: center;
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
     padding: 28px 30px; box-shadow: var(--shadow-md);
+    /* Hidden (for screen readers too) for the first 2.5 s: the prebuilt
+       model loads in about a second, so a normal start never flashes the
+       card; only the slow fallback (training on this server) shows it. */
+    animation: boot-in .4s var(--ease) 2.5s both;
 }
+@keyframes boot-in { from { opacity: 0; visibility: hidden; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .boot-mark { width: 52px; height: 52px; border-radius: 16px; background: var(--subtle); color: var(--ink);
     display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .boot-mark .ico { width: 28px; height: 28px; }
@@ -2967,16 +2997,16 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 .howto-step::before { content: counter(howto); display: flex; align-items: center; justify-content: center;
     width: 28px; height: 28px; margin-bottom: 8px; border-radius: 999px; background: var(--ink); color: #FFFFFF;
     font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
-.legend-title { font-size: 14px; font-weight: 600; color: var(--ink-2); margin: 12px 0 8px; }
+.legend-title { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 12px 0 8px; }
 .legend-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .legend-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
-    font-size: 14px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--ink); }
+    font-size: 15px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--ink); }
 .legend-low      { background: var(--safe-bg);     color: var(--safe);     border-color: var(--safe-line); }
 .legend-mid      { background: var(--caution-bg);  color: var(--caution);  border-color: var(--caution-line); }
 .legend-high     { background: var(--danger-bg);   color: var(--danger);   border-color: var(--danger-line); }
 .legend-critical { background: var(--critical-bg); color: var(--critical); border-color: var(--critical-line); }
 .empty-result { display: flex; align-items: center; gap: 14px; margin-top: 20px; padding: 20px 22px;
-    border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--ink-2); font-size: 16px; }
+    border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--ink-2); font-size: 17px; }
 .empty-result .sec-ico { background: var(--surface); border: 1px solid var(--border); }
 
 /* ---------- Input extras ---------- */
@@ -2997,16 +3027,20 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
     display: flex; align-items: center; justify-content: center; }
 .verdict-ico .ico { width: 28px; height: 28px; color: #FFFFFF; }
 .verdict-body { flex: 1; min-width: 0; }
-.verdict-label { font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: 0.01em; }
+.verdict-label { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: 0.01em; }
 .verdict-say { font-size: 19px; font-weight: 600; color: var(--ink); margin-top: 4px; line-height: 1.4; }
 .verdict-risk { font-size: 16px; color: var(--ink-2); margin-top: 6px; }
 .verdict { scroll-margin-top: 72px; }
 .verdict:focus { outline: none; }
 .verdict:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
-.todo-list { counter-reset: todo; list-style: none; margin: 4px 0 18px; padding: 0; display: grid; gap: 10px; }
-.todo-list li { counter-increment: todo; position: relative; padding: 14px 16px 14px 58px; font-size: 17px; line-height: 1.5;
+.todo-list { counter-reset: todo; list-style: none; margin: 4px 0 18px; padding: 0; }
+/* Streamlit gives every Markdown li a 1.15em left margin and .3em padding:
+   the custom lists reset both. */
+.todo-list li { counter-increment: todo; position: relative; margin: 0; padding: 14px 16px 14px 58px; font-size: 17px; line-height: 1.5;
     color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+/* Streamlit sets display: block on the list, so a grid gap has no effect. */
+.todo-list li + li { margin-top: 10px; }
 .todo-list li::before { content: counter(todo); position: absolute; left: 16px; top: 12px; width: 30px; height: 30px;
     border-radius: 999px; background: var(--ink); color: #FFFFFF; font-weight: 700; font-size: 15px;
     display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
@@ -3014,7 +3048,7 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 .why-list li { margin: 4px 0; }
 .why-none { font-size: 17px; color: var(--ink-2); margin: 4px 0 12px; }
 .legend-row-hl { margin-top: 10px; }
-.legend-row-hl .legend-chip { font-size: 13px; padding: 3px 10px; }
+.legend-row-hl .legend-chip { font-size: 15px; padding: 3px 10px; }
 
 .feature-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 8px 8px 0; padding: 7px 12px;
     border-radius: 10px; background: var(--surface); border: 1px solid var(--border); color: var(--ink); font-size: 15px; }
@@ -3028,7 +3062,7 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 .domain-name .ico { width: 18px; height: 18px; color: var(--ink-2); }
 /* Domain warnings: a short list, icon + words, no pipes */
 .domain-flags { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.domain-flags li { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 15px; color: var(--muted); line-height: 1.4; }
+.domain-flags li { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; font-size: 15px; color: var(--muted); line-height: 1.4; }
 .domain-flags .ico { width: 16px; height: 16px; color: var(--ink-2); }
 
 .meter-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; }
@@ -3078,14 +3112,15 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
     background: var(--bg) !important; border-color: var(--ink-2) !important;
 }
 [data-testid="stFormSubmitButton"] button {
-    min-height: 52px; background: var(--accent) !important; border: 0 !important; color: #FFFFFF !important;
+    min-height: 56px; background: var(--accent) !important; border: 0 !important; color: #FFFFFF !important;
     box-shadow: var(--shadow-sm);
 }
-[data-testid="stFormSubmitButton"] button p { color: #FFFFFF !important; font-size: 17px; font-weight: 600 !important; }
+[data-testid="stFormSubmitButton"] button p { color: #FFFFFF !important; font-size: 18px !important; font-weight: 700 !important; }
 [data-testid="stFormSubmitButton"] button:hover { background: var(--accent-hover) !important; }
 button:disabled { opacity: .55; cursor: not-allowed; }
 
 textarea, [data-baseweb="input"] input { font-size: 17px !important; line-height: 1.55 !important; color: var(--ink) !important; }
+[data-testid="stMain"] textarea { font-size: 18px !important; }  /* the message box: the page's one job */
 [data-baseweb="textarea"], [data-baseweb="input"] {
     border-color: var(--border-strong) !important; border-radius: var(--radius-md) !important; background: var(--surface) !important;
 }
@@ -3098,6 +3133,8 @@ textarea, [data-baseweb="input"] input { font-size: 17px !important; line-height
     background: var(--surface) !important;
 }
 [data-baseweb="select"] div, [data-baseweb="select"] input { font-size: 17px !important; }
+/* The 2px-wide input inside a select: the select's own box shows the focus. */
+[data-baseweb="select"] input[role="combobox"]:focus-visible { outline: none !important; }
 [role="listbox"] li { min-height: 44px; display: flex; align-items: center; font-size: 17px; }
 textarea { background: var(--surface) !important; }
 [data-testid="stForm"] { border: 0 !important; padding: 0 !important; background: transparent; }
@@ -3105,6 +3142,16 @@ textarea { background: var(--surface) !important; }
     border: 1.5px dashed var(--border-strong) !important; border-radius: var(--radius-md) !important; background: var(--bg) !important;
 }
 [data-testid="stAlert"] { border-radius: var(--radius-md); }
+/* Readability floor for the main column (most visitors are 45+): body and
+   alert text 17px / 1.6 (baseFontSize 17 in config.toml), widget labels
+   16px, captions 15px; no visitor-facing text below 15px. Classed elements
+   (verdict, lists, footer) set their own sizes. */
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] p:not([class]),
+[data-testid="stMain"] [data-testid="stAlert"] p { font-size: 17px; line-height: 1.6; }
+[data-testid="stMain"] [data-testid="stWidgetLabel"] p { font-size: 16px; font-weight: 600; }
+/* The advice under "What to do now": the alert colour follows the level
+   (error = danger, warning = caution, info = neutral; never "success"). */
+.st-key-advice [data-testid="stAlert"] { margin: 2px 0 12px; }
 [data-testid="stTabs"] [role="tablist"] { gap: 4px; }
 [data-testid="stTabs"] button[role="tab"] { min-height: 44px; padding: 0 14px; }
 [data-testid="stTabs"] button[role="tab"] p { font-size: 15px; font-weight: 600; color: var(--ink-2); }
@@ -3114,6 +3161,7 @@ textarea { background: var(--surface) !important; }
     border: 1px solid var(--border) !important; border-radius: var(--radius-md) !important; background: var(--surface);
 }
 [data-testid="stExpander"] > details > summary { min-height: 52px; font-weight: 600; border-radius: var(--radius-md);
+    font-size: 16px;
     display: flex; align-items: center; gap: 10px; list-style: none; }
 [data-testid="stExpander"] > details > summary::-webkit-details-marker { display: none; }
 [data-testid="stExpander"] > details > summary > span { flex: 1 1 auto; min-width: 0; }
@@ -3159,8 +3207,8 @@ textarea { background: var(--surface) !important; }
 /* ---------- My checks: compact list (fits 375px) ---------- */
 .hist-list { list-style: none; margin: 6px 0 12px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md);
     background: var(--surface); overflow: hidden; width: 100% !important; box-sizing: border-box; }
-.hist-item { margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); }
-.hist-item:first-child { border-top: 0; }
+.hist-list .hist-item { margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); }
+.hist-list .hist-item:first-child { border-top: 0; }
 .hist-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .hist-verdict { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 16px; }
 .hist-verdict .ico { width: 18px; height: 18px; }
@@ -3169,19 +3217,24 @@ textarea { background: var(--surface) !important; }
 .hist-verdict.lv-high { color: var(--danger); }
 .hist-verdict.lv-critical { color: var(--critical); }
 .hist-score { font-size: 15px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.hist-time { margin-left: auto; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hist-time { margin-left: auto; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hist-text { margin-top: 4px; font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
 
 /* ---------- Footer ---------- */
 .footer { margin-top: 48px; padding: 24px 0 8px; border-top: 1px solid var(--border);
-    color: var(--muted); font-size: 14px; text-align: center; }
+    color: var(--muted); font-size: 15px; text-align: center; }
 .footer-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
 .footer-brand .ico { color: var(--ink-2); }
-.footer-disclaimer { margin: 6px auto 4px; max-width: 60ch; color: var(--muted); font-size: 14px; }
+.outcome-disclaimer { margin: 4px 0 14px; font-size: 15px; line-height: 1.5; color: var(--muted); }
+.tech-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 16px; }
+.tech-stats > div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
+.tech-stats dt { font-size: 13px; color: var(--muted); line-height: 1.3; }
+.tech-stats dd { margin: 4px 0 0; font-size: 20px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.footer-disclaimer { margin: 6px auto 4px; max-width: 60ch; color: var(--muted); font-size: 15px; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
-    .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hero-stats, .tech-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .block-container { padding-left: 1rem; padding-right: 1rem; }
 }
 @media (max-width: 640px) {
@@ -3215,11 +3268,14 @@ def _boot_state():
     return {"trained_key": None}
 
 
-_train_key = (FEATURE_SCHEMA, len(training_data))
+_train_key = (FEATURE_SCHEMA, MODEL_FINGERPRINT)
 _boot_slot = st.empty()
 if _boot_state()["trained_key"] != _train_key:
-    # Cold start: training takes up to ~20 s. Show a branded card instead of
-    # a blank page (the CSS above is already on the page).
+    # Cold start. Normally train_models() loads models/site_model.pkl.gz in
+    # well under a second, and the card never becomes visible: its CSS only
+    # fades it in after a delay (.boot-card). It shows only when the prebuilt
+    # file can't be used and the model is trained here (~30 s), so that wait
+    # is a branded card instead of a blank page.
     _boot_slot.markdown(
         f'<div class="boot-card" role="status" aria-live="polite">'
         f'<span class="boot-mark">{icon("shield-check")}</span>'
@@ -3228,7 +3284,7 @@ if _boot_state()["trained_key"] != _train_key:
         f'<div class="boot-bar" aria-hidden="true"><i></i></div></div></div>',
         unsafe_allow_html=True,
     )
-fraud_model, model_metrics, eval_report = train_models(FEATURE_SCHEMA, len(training_data))
+fraud_model, model_metrics, eval_report = train_models(FEATURE_SCHEMA, MODEL_FINGERPRINT)
 _boot_state()["trained_key"] = _train_key
 _boot_slot.empty()
 lr_model = fraud_model.base.models["lr"]
@@ -3243,11 +3299,22 @@ def ensemble_predict(feats_list, texts):
     """Scores a batch of one or more messages with the stacked ensemble.
     `feats_list` and `texts` must be the same length and in the same order.
     Single source of truth for the scoring formula. Returns a dict of numpy
-    arrays: one entry per base model, "raw" (plain average of the 5 models,
+    arrays: one entry per base model, "raw" (plain average of the base models,
     shown for transparency), "boost" (rule boost, a stacker input) and
     "final" (the stacker's calibrated probability)."""
     scores = fraud_model.score(list(texts), pd.DataFrame(feats_list))
     scores["raw"] = scores["average"]
+    # A genuine bank notification that carries a one-time code is capped below
+    # the verdict line instead of being called fraud: "code / password" is a
+    # strong scam signal (and every scam imitating this shape asks for the code
+    # or names an exception), so the exception is narrow on purpose. The cap
+    # only lowers the score, never raises it. See
+    # fraud_logic.is_code_notification().
+    finals = np.asarray(scores["final"], dtype=float).copy()
+    for i, text in enumerate(texts):
+        if is_code_notification(text):
+            finals[i] = min(finals[i], CODE_NOTIFICATION_CAP)
+    scores["final"] = finals
     return scores
 
 
@@ -3431,6 +3498,46 @@ def _fill_example(key):
     """Example chip: put a ready-made message into the box (callbacks run
     before the rerun, so the form's text area picks the new value up)."""
     st.session_state["main_input_text"] = T[f"ex_{key}_text"]
+    st.session_state["demo_select"] = None  # the list no longer matches the box
+
+
+# More examples, under the three chips: the full demo list, as a picker that
+# starts on a placeholder (index=None), so nothing is "already selected" and
+# the box stays empty until a demo is picked.
+DEMO_TEXTS = {
+    "Fraud SMS": "Срочно! Ваша карта заблокирована. Отправьте код из SMS и перейдите по ссылке http://secure-login.xyz",
+    "Fraud Call": "Здравствуйте, я сотрудник службы безопасности банка. По вашему счету подозрительная операция. Назовите код из SMS, чтобы мы отменили перевод.",
+    "Safe Message": "Привет, завтра урок математики в 9:00. Не забудь тетрадь.",
+    "Fake Delivery": "Ваша посылка задержана. Срочно оплатите таможенную пошлину по ссылке http://delivery-pay-online.xyz",
+    "Fake Prize": "Поздравляем! Вы выиграли приз. Для получения подарка введите номер карты и CVV.",
+    "Relative Scam": "Ваш родственник попал в аварию. Срочно переведите деньги, никому не говорите.",
+    "Fake Job Offer": "Поздравляем, вы приняты на удаленную работу. Для оформления выплат отправьте фото удостоверения, номер карты и OTP-код из SMS.",
+    "Marketplace Prepayment Scam": "Здравствуйте, я покупатель с маркетплейса. Подтвердите получение оплаты: перейдите по ссылке https://safe-deal-confirm.top и введите данные карты.",
+    "Fake Utility Debt": "Уведомление ЖКХ: у вас долг за коммунальные услуги. Во избежание отключения света оплатите сегодня по ссылке http://pay-service-24.site.",
+    "Investment Scam": "Гарантированный доход 30% в неделю! Переведите деньги на инвестиционный счет и сообщите код подтверждения для активации."
+}
+DEMO_LABEL_KEYS = {
+    "Fraud SMS": "demo_fraud_sms",
+    "Fraud Call": "demo_fraud_call",
+    "Safe Message": "demo_safe_message",
+    "Fake Delivery": "demo_fake_delivery",
+    "Fake Prize": "demo_fake_prize",
+    "Relative Scam": "demo_relative_scam",
+    "Fake Job Offer": "demo_fake_job_offer",
+    "Marketplace Prepayment Scam": "demo_marketplace_scam",
+    "Fake Utility Debt": "demo_fake_utility_debt",
+    "Investment Scam": "demo_investment_scam",
+}
+
+
+def apply_demo_change():
+    # .get() rather than a bare subscript: on Streamlit Cloud, a browser tab
+    # left open across a redeploy can reconnect and fire this callback before
+    # "demo_select" is re-initialized in the fresh session state, or with a
+    # value from a stale client-side cache - leave the box as it is then.
+    selected_demo = st.session_state.get("demo_select")
+    if selected_demo in DEMO_TEXTS:
+        st.session_state["main_input_text"] = DEMO_TEXTS[selected_demo]
 
 
 with st.container(key="card_input"):
@@ -3477,7 +3584,7 @@ with st.container(key="card_input"):
                     key="main_input_text",
                     height=180,
                     max_chars=MAX_INPUT_CHARS,
-                    placeholder=T["input_placeholder"],
+                    placeholder=T["call_placeholder"] if mode in ("call", "voice") else T["input_placeholder"],
                 )
 
             analyze = st.form_submit_button(T["analyze"], width="stretch", type="primary",
@@ -3499,6 +3606,16 @@ with st.container(key="card_input"):
         for ex_col, ex_key in zip(ex_cols, EXAMPLE_KEYS):
             ex_col.button(T[f"ex_{ex_key}_label"], key=f"example_{ex_key}", width="stretch",
                           on_click=_fill_example, args=(ex_key,))
+        st.selectbox(
+            T["demo"],
+            list(DEMO_TEXTS),
+            index=None,
+            placeholder=T["demo_placeholder"],
+            key="demo_select",
+            on_change=apply_demo_change,
+            format_func=lambda k: T[DEMO_LABEL_KEYS[k]] if k in DEMO_LABEL_KEYS else k,
+            label_visibility="collapsed",
+        )
 
         batch_go = False
         batch_file = None
@@ -3524,6 +3641,13 @@ def _people_table(df):
         out["Risk %"] = pd.to_numeric(out["Risk %"], errors="coerce").round().clip(upper=99).astype("Int64")
     cols = [c for c in _TABLE_HEADERS if c in out.columns] + [c for c in out.columns if c not in _TABLE_HEADERS]
     return out[cols].rename(columns={k: T[v] for k, v in _TABLE_HEADERS.items()})
+
+def render_disclaimer():
+    """The short "prototype, can be wrong" note, next to the outcome it
+    qualifies (under the advice of a result, under the batch table). The
+    footer carries it too, for a page without a result yet."""
+    st.markdown(f'<p class="outcome-disclaimer">{html.escape(T["disclaimer"])}</p>', unsafe_allow_html=True)
+
 
 # =========================
 # BATCH ANALYSIS
@@ -3614,6 +3738,7 @@ if mode == "batch" and batch_go:
                             index=[w for w, _ in _counts],
                         )
                         st.bar_chart(summary_df, height=220)
+                    render_disclaimer()
 
 # =========================
 # ANALYSIS
@@ -3627,13 +3752,14 @@ if mode != "batch" and analyze:
         char_count = len(input_text)
         word_count_val = len(input_text.split())
 
-        # Stacked ensemble prediction (5 base models + learned combiner)
+        # Stacked ensemble prediction (6 base models + learned combiner)
         scores = ensemble_predict([features], [input_text])
         lr_prob = float(scores["lr"][0])
         rf_prob = float(scores["rf"][0])
         gb_prob = float(scores["gb"][0])
         tfidf_prob = float(scores["tfidf"][0])
         char_prob = float(scores["char"][0])
+        mlp_prob = float(scores["mlp"][0])
         raw_prob = float(scores["raw"][0])
         prob = float(scores["final"][0])
         pred = int(prob >= threshold)
@@ -3664,6 +3790,7 @@ if mode != "batch" and analyze:
             "gb_prob": gb_prob,
             "tfidf_prob": tfidf_prob,
             "char_prob": char_prob,
+            "mlp_prob": mlp_prob,
             "raw_prob": raw_prob,
             "boost": float(scores["boost"][0]),
             "prob": prob,
@@ -3673,11 +3800,15 @@ if mode != "batch" and analyze:
             "risk_class": risk_class,
             "emoji": emoji,
             "explanations": explanations,
+            "code_notification": is_code_notification(input_text),
+            "warning_language": has_warning_language(input_text),
             "lang": lang,
         }
         st.session_state.pop("feedback_given", None)
-        # Bring the verdict into view (and focus it) after the rerun.
-        st.session_state["scroll_to_result"] = True
+        # Bring the verdict into view (and focus it) after the rerun. A new
+        # token per check: an unchanged script frame is reused, not re-run,
+        # so a second check in a row would not scroll without it.
+        st.session_state["scroll_to_result"] = time.time_ns()
 
         # Save to history with richer info, persisted to disk
         st.session_state.history.append({
@@ -3689,13 +3820,16 @@ if mode != "batch" and analyze:
             "Features": len(explanations),
             "Text": input_text[:70] + ("..." if len(input_text) > 70 else ""),
         })
+        # Keep the in-memory list bounded too, not just the file on disk.
+        st.session_state.history = st.session_state.history[-MAX_HISTORY_ENTRIES:]
         save_history(st.session_state.history)
 
 def _model_probs(r):
-    """The 5 base-model probabilities of a stored result, in fm.BASE_MODELS
-    order. .get() for char_prob: a result stored by a pre-update session
-    (still in session_state across a redeploy) has no char model score."""
-    return [r["lr_prob"], r["rf_prob"], r["gb_prob"], r["tfidf_prob"], r.get("char_prob", r["tfidf_prob"])]
+    """The base-model probabilities of a stored result, in fm.BASE_MODELS
+    order. .get() for char_prob / mlp_prob: a result stored by a pre-update
+    session (still in session_state across a redeploy) has no such score."""
+    char = r.get("char_prob", r["tfidf_prob"])
+    return [r["lr_prob"], r["rf_prob"], r["gb_prob"], r["tfidf_prob"], char, r.get("mlp_prob", char)]
 
 
 # =========================
@@ -3709,6 +3843,7 @@ def _model_probs(r):
 def _check_another():
     """'Check something else': empty box, old verdict gone, cursor in the box."""
     st.session_state["main_input_text"] = ""
+    st.session_state["demo_select"] = None  # else the same demo can't be picked again
     for k in ("last_result", "feedback_given", "deep_analysis_result"):
         st.session_state.pop(k, None)
     st.session_state["focus_input"] = True
@@ -3752,10 +3887,13 @@ if mode != "batch" and "last_result" in st.session_state:
         f'<div class="verdict-risk">{score_line}</div></div></div>',
         unsafe_allow_html=True,
     )
-    if st.session_state.pop("scroll_to_result", False):
+    _scroll = st.session_state.pop("scroll_to_result", False)
+    if _scroll:
         # After "Check" (or opening a shared link): bring the verdict into
-        # view and move keyboard/screen-reader focus to it.
+        # view and move keyboard/screen-reader focus to it. The token in the
+        # script differs per check, so the frame is re-run every time.
         st.iframe(PAGE_SCRIPT.replace("__BODY__", """
+            /* check __TOKEN__ */
             var tries = 0;
             function go() {
                 var el = document.getElementById('fraud-result');
@@ -3776,13 +3914,43 @@ if mode != "batch" and "last_result" in st.session_state:
             setTimeout(go, 250);
             setTimeout(refocus, 1200);
             setTimeout(refocus, 2500);
-        """), height=1, width=1)
+        """.replace("__TOKEN__", str(_scroll))), height=1, width=1)
 
-    # What to do now: 2-4 numbered actions driven by what was detected.
+    # What to do now. First the advice for the coloured level
+    # (fraud_logic.advice_key, the same three texts as the extension and the
+    # phone page): red for high/critical, yellow for "suspicious", blue for
+    # low - never a green "safe" box, a low score only means no clear signs.
+    # Then the numbered actions for what was detected, minus what the advice
+    # already says.
     st.markdown(section_title("shield-check", T["todo_title"]), unsafe_allow_html=True)
-    _actions = advice_actions(level, r["features"], r["input_text"])
-    st.markdown('<ol class="todo-list">' + "".join(f"<li>{T[a]}</li>" for a in _actions) + "</ol>",
-                unsafe_allow_html=True)
+    _advice = advice_key(r["prob"], r["threshold"])
+    with st.container(key="advice"):
+        if _advice == "bad_advice":
+            st.error(T[_advice], icon=":material/gpp_bad:")
+        elif _advice == "mid_advice":
+            st.warning(T[_advice], icon=":material/help:")
+        else:
+            st.info(T[_advice], icon=":material/info:")
+    # No list for a genuine-looking bank code notification: the actions read
+    # its words as a scam's ("don't open the link" for the bank's own name)
+    # and would contradict the note below, which says what to do.
+    _actions = [] if r.get("code_notification") else [
+        a for a in advice_actions(level, r["features"], r["input_text"])
+        if a not in ADVICE_SAYS.get(_advice, ())]
+    if _actions:
+        st.markdown('<ol class="todo-list">' + "".join(f"<li>{T[a]}</li>" for a in _actions) + "</ol>",
+                    unsafe_allow_html=True)
+    # The model reads "code / password" as a scam signal, so say why a
+    # genuine-looking bank code notification was capped instead of leaving
+    # the visitor to guess. Police / bank / school warnings and scams that
+    # open like them both score high and no rule tells them apart reliably
+    # (reports/warnings), so the score stays and the visitor gets the test
+    # that does: a real warning asks for nothing.
+    if r.get("code_notification"):
+        st.info(T["code_notification_note"], icon=":material/sms:")
+    elif r.get("warning_language"):
+        st.info(T["warning_language_note"], icon=":material/campaign:")
+    render_disclaimer()
 
     # Why: up to 4 plain-language reasons, flagged links, the marked-up text.
     st.markdown(section_title("search", T["why_title"]), unsafe_allow_html=True)
@@ -3835,6 +4003,10 @@ if mode != "batch" and "last_result" in st.session_state:
                                key="fb_yes")
             fb_no = st.button(T["feedback_no"], icon=":material/close:", disabled=bool(already_gave_feedback),
                               key="fb_no")
+    # These buttons are the one place where a message is stored server-side
+    # for other people's benefit, so say so right under them, not only in
+    # the README.
+    st.caption(T["feedback_privacy_note"])
     if fb_yes:
         append_feedback_entry(_feedback_entry(True))
         st.session_state["feedback_given"] = True
@@ -3872,24 +4044,27 @@ if mode != "batch" and "last_result" in st.session_state:
             st.markdown(T["deep_analysis_intro"])
             st.caption(T["deep_analysis_privacy_note"])
 
-            last_click = st.session_state.get("deep_analysis_last_click")
-            cooldown_remaining = 0.0
-            if last_click is not None:
-                elapsed = (datetime.now() - last_click).total_seconds()
-                cooldown_remaining = max(0.0, DEEP_ANALYSIS_COOLDOWN_SECONDS - elapsed)
-
-            if st.button(T["deep_analysis_button"], key="deep_analysis_btn", disabled=cooldown_remaining > 0):
-                st.session_state["deep_analysis_last_click"] = datetime.now()
-                lang_name = {"🇰🇿 KZ": "Kazakh", "🇷🇺 RU": "Russian", "🇬🇧 EN": "English"}.get(lang, "English")
-                with st.spinner(T["deep_analysis_loading"]):
-                    try:
-                        st.session_state["deep_analysis_result"] = run_deep_analysis(r["input_text"], lang_name)
-                    except Exception:
-                        logger.warning("Deep analysis (Claude) call failed", exc_info=True)
-                        st.session_state["deep_analysis_result"] = None
-                        st.error(T["deep_analysis_error"])
-            elif cooldown_remaining > 0:
-                st.caption(T["deep_analysis_cooldown"].format(seconds=int(cooldown_remaining) + 1))
+            # The button is never disabled: a widget disabled by an earlier
+            # rerun is only re-evaluated on the *next* rerun, so after the
+            # cooldown expired it stayed dead until the user happened to touch
+            # something else. The cooldown is enforced here instead, where it
+            # takes effect on the click that matters.
+            remaining = deep_analysis.cooldown_remaining(st.session_state.get("deep_analysis_last_click"))
+            if st.button(T["deep_analysis_button"], key="deep_analysis_btn"):
+                if remaining > 0:
+                    st.caption(T["deep_analysis_cooldown"].format(seconds=int(remaining) + 1))
+                else:
+                    st.session_state["deep_analysis_last_click"] = datetime.now()
+                    lang_name = {"🇰🇿 KZ": "Kazakh", "🇷🇺 RU": "Russian", "🇬🇧 EN": "English"}.get(lang, "English")
+                    with st.spinner(T["deep_analysis_loading"]):
+                        try:
+                            st.session_state["deep_analysis_result"] = run_deep_analysis(r["input_text"], lang_name)
+                        except Exception:
+                            logger.warning("Deep analysis (Claude) call failed", exc_info=True)
+                            st.session_state["deep_analysis_result"] = None
+                            st.error(T["deep_analysis_error"])
+            elif remaining > 0:
+                st.caption(T["deep_analysis_cooldown"].format(seconds=int(remaining) + 1))
 
             if st.session_state.get("deep_analysis_result"):
                 st.markdown(f"**{T['deep_analysis_result_title']}**")
@@ -3937,7 +4112,7 @@ if st.session_state.history:
     st.markdown('<ol class="hist-list">' + "".join(_history_item(e) for e in _entries[:HISTORY_SHOWN]) + "</ol>",
                 unsafe_allow_html=True)
     if len(_entries) > HISTORY_SHOWN:
-        st.caption(T["history_more"].format(n=HISTORY_SHOWN))
+        st.caption(T["history_more"].format(n=HISTORY_SHOWN, max=MAX_HISTORY_ENTRIES))
     history_df = pd.DataFrame(st.session_state.history)
     csv_safe_history_df = history_df.assign(Text=history_df["Text"].apply(sanitize_for_csv))
     with st.container(key="hist_actions", horizontal=True, gap="small"):
@@ -4006,11 +4181,26 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
             f'<div class="sb-bar"><i style="width:{max(0.0, min(100.0, acc))}%"></i></div></div>',
             unsafe_allow_html=True
         )
+    st.caption(T["model_metrics_noise"])
 
     if mode != "batch" and "last_result" in st.session_state:
         r = st.session_state["last_result"]
         X_input = pd.DataFrame([r["features"]])
         st.divider()
+        # The exact numbers behind the verdict card: the score with one
+        # decimal (risk_percent, the same figure the extension and the phone
+        # page show), signs found, threshold, and how many models voted.
+        st.markdown(
+            '<dl class="tech-stats">'
+            + "".join(f'<div><dt>{html.escape(label)}</dt><dd>{value}</dd></div>' for label, value in [
+                (T["risk"], f'{risk_percent(r["prob"])}%'),
+                (T["detected"], len(r["explanations"])),
+                (T["threshold"], f'{r["threshold"]:.2f}'),
+                (T["models_stacked"], len(fm.BASE_MODELS)),
+            ])
+            + '</dl>',
+            unsafe_allow_html=True,
+        )
         chart_col1, chart_col2 = st.columns(2)
         with chart_col1:
             st.markdown(render_risk_meter(r["prob"], r["threshold"], T["gauge_title"], T["meter_score"], T["threshold"], T["meter_aria"]), unsafe_allow_html=True)
@@ -4102,7 +4292,12 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
         st.subheader(T["report"], anchor=False)
         _lvl = r["risk_class"].removeprefix("risk-")
         _vw, _vs, _, _ = VERDICT_BY_LEVEL[_lvl]
-        _advice = "\n".join(f"{i}. {T[a]}" for i, a in enumerate(advice_actions(_lvl, r["features"], r["input_text"]), 1))
+        _adv_key = advice_key(r["prob"], r["threshold"])
+        # same rule as on the page: no action list for a bank code notification
+        _advice = "\n".join([T[_adv_key]] + ([T["code_notification_note"]] if r.get("code_notification") else [
+            f"{i}. {T[a]}" for i, a in enumerate(
+                [a for a in advice_actions(_lvl, r["features"], r["input_text"]) if a not in ADVICE_SAYS.get(_adv_key, ())], 1)
+        ]))
         report = f"""
 AI Fraud Detector Report
 ========================
@@ -4119,11 +4314,12 @@ Random Forest probability:       {r["rf_prob"]*100:.0f}%
 Gradient Boosting probability:   {r["gb_prob"]*100:.0f}%
 Text Patterns (TF-IDF) probability: {r["tfidf_prob"]*100:.0f}%
 Char n-grams (LR) probability:   {r.get("char_prob", 0.0)*100:.0f}%
-Plain average of 5 models:       {r["raw_prob"]*100:.0f}%
+Neural network (MLP) probability: {r.get("mlp_prob", 0.0)*100:.0f}%
+Plain average of the base models: {r["raw_prob"]*100:.0f}%
 Model agreement spread:          {(max(_model_probs(r)) - min(_model_probs(r)))*100:.0f} pts
 Rule boost (stacker input):      +{r["boost"]*100:.0f}%
 Final fraud risk (stacked, calibrated): {r["prob"]*100:.0f}%
-Verdict (as shown):              {T[_vw]} ({VERDICT_SAID[_lvl]})
+Verdict (as shown):              {T[_vw]} ({"no clear signs of fraud" if _lvl == "low" else VERDICT_SAID[_lvl]})
 Risk level:                      {r["risk_label"]}
 Decision threshold:              {r["threshold"]}
 At or above the threshold:       {"yes" if r["pred"] == 1 else "no"}
@@ -4152,6 +4348,7 @@ VERDICT AND ADVICE:
                 "gradient_boosting": round(r["gb_prob"], 4),
                 "text_patterns_tfidf": round(r["tfidf_prob"], 4),
                 "char_ngrams": round(r.get("char_prob", 0.0), 4),
+                "neural_network_mlp": round(r.get("mlp_prob", 0.0), 4),
                 "ensemble_raw": round(r["raw_prob"], 4),
                 "rule_boost": round(r["boost"], 4),
                 "final": round(r["prob"], 4),
@@ -4228,7 +4425,7 @@ with st.expander(T["about_title"], icon=":material/info:"):
         f'<div class="hero-panel"><div class="hero-panel-title">{T["hero_panel_title"]}</div>'
         f'<div class="hero-panel-value">{T["hero_panel_value"]}</div>'
         f'<div class="hero-panel-small">{T["hero_panel_desc"]}</div>'
-        f'<div class="hero-models"><span>LR</span><span>RF</span><span>GB</span><span>TF-IDF</span><span>CHAR</span>'
+        f'<div class="hero-models"><span>LR</span><span>RF</span><span>GB</span><span>TF-IDF</span><span>CHAR</span><span>MLP</span>'
         f'<span class="hero-models-final">STACK</span></div></div>'
         f'<div class="hero-stats">{_hero_stats}</div>',
         unsafe_allow_html=True,

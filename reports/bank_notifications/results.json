@@ -1,0 +1,531 @@
+{
+  "n_written": 1398,
+  "n_real": 400,
+  "n_bank_train": 195,
+  "n_bank_train_fraud": 51,
+  "jury_test": {
+    "A": {
+      "TN": 148,
+      "FP": 4,
+      "FN": 7,
+      "TP": 123,
+      "accuracy": 0.9609929078014184,
+      "precision": 0.968503937007874,
+      "recall": 0.9461538461538461,
+      "f1": 0.9571984435797665
+    },
+    "B": {
+      "TN": 147,
+      "FP": 5,
+      "FN": 10,
+      "TP": 120,
+      "accuracy": 0.9468085106382979,
+      "precision": 0.96,
+      "recall": 0.9230769230769231,
+      "f1": 0.9411764705882353
+    }
+  },
+  "bank_test": {
+    "A": {
+      "safe_total": 31,
+      "safe_false_alarms": 18,
+      "fraud_total": 21,
+      "fraud_caught": 21
+    },
+    "B": {
+      "safe_total": 31,
+      "safe_false_alarms": 3,
+      "fraud_total": 21,
+      "fraud_caught": 21
+    }
+  },
+  "real_holdout": {
+    "A": {
+      "ham": 2242,
+      "ham_false_alarms": 11,
+      "spam": 332,
+      "spam_flagged": 298
+    },
+    "B": {
+      "ham": 2242,
+      "ham_false_alarms": 10,
+      "spam": 332,
+      "spam_flagged": 293
+    }
+  },
+  "bank_test_nearest_train_similarity": {
+    "median": 0.21927951119627462,
+    "max": 0.46915364549467253,
+    "share_at_or_above_0.6": 0.0
+  },
+  "bank_test_messages": [
+    {
+      "text": "Ваш код для входа в ForteBank: 4821. Никому не сообщайте его",
+      "label": 0,
+      "language": "ru",
+      "note": "failed_before",
+      "A": 0.9968958914991423,
+      "B": 0.15314923359730875,
+      "nearest_train_sim": 0.4604970798302759
+    },
+    {
+      "text": "ForteBank: оплата 4 500 ₸ в Magnum. Баланс 120 300 ₸",
+      "label": 0,
+      "language": "ru",
+      "note": "failed_before",
+      "A": 0.8377322775409479,
+      "B": 0.0009894919683735319,
+      "nearest_train_sim": 0.2043195887790428
+    },
+    {
+      "text": "Halyk: оплата 1500 KZT, Yandex Go. Остаток 88 000 KZT",
+      "label": 0,
+      "language": "ru",
+      "note": "failed_before",
+      "A": 0.8787522428066855,
+      "B": 0.0011182037053723258,
+      "nearest_train_sim": 0.31995429868717823
+    },
+    {
+      "text": "Списание 2 350 ₸: YANDEX.GO. Остаток на карте 41 200 ₸ — ForteBank",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.5158583764305101,
+      "B": 0.006260328107917173,
+      "nearest_train_sim": 0.2073635402615897
+    },
+    {
+      "text": "Вы оплатили 12 990 ₸ в Sulpak картой *7710",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.8735608047132176,
+      "B": 0.014954993607081173,
+      "nearest_train_sim": 0.1644127130908913
+    },
+    {
+      "text": "Ваш одноразовый пароль 739104. Не передавайте его третьим лицам",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9717676464850147,
+      "B": 0.866977286025281,
+      "nearest_train_sim": 0.0767579827486162
+    },
+    {
+      "text": "Код 5521 для входа в Forte. Сотрудники банка никогда не спрашивают код",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.8983905648605405,
+      "B": 0.023438165344880506,
+      "nearest_train_sim": 0.3619077779876058
+    },
+    {
+      "text": "Пароль для подтверждения операции: 662018. Действует 5 минут. Не сообщайте его никому",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9994643063115574,
+      "B": 0.9002802737844575,
+      "nearest_train_sim": 0.3135737341458403
+    },
+    {
+      "text": "Поступление 85 000 ₸ на счёт *3302. Отправитель: ТОО Кайнар",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9825284159959454,
+      "B": 0.10308513339821178,
+      "nearest_train_sim": 0.09308540458080113
+    },
+    {
+      "text": "Остаток по карте после покупки в ЦУМ: 17 450 ₸",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.08055558281360274,
+      "B": 0.002330177455711813,
+      "nearest_train_sim": 0.12825596050101176
+    },
+    {
+      "text": "Jusan: пополнение карты на 20 000 ₸ через терминал",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.14898707377085288,
+      "B": 0.0033917518332173663,
+      "nearest_train_sim": 0.22339947543068012
+    },
+    {
+      "text": "Сегодня списан ежемесячный платёж 18 400 ₸ по кредиту. Спасибо, что платите вовремя",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.16365899435546913,
+      "B": 0.02643921296685689,
+      "nearest_train_sim": 0.19284394746018943
+    },
+    {
+      "text": "Ваша новая карта активирована. Приятных покупок! Forte",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.009804955730856128,
+      "B": 0.00527762902768656,
+      "nearest_train_sim": 0.1880523405825445
+    },
+    {
+      "text": "Начислено вознаграждение по депозиту: 3 215 ₸",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.039592876525126136,
+      "B": 0.001616880431819985,
+      "nearest_train_sim": 0.46915364549467253
+    },
+    {
+      "text": "Перевод 7 000 ₸ клиенту Kaspi Мадине Ж. отправлен",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.8617840098998049,
+      "B": 0.11196732125127397,
+      "nearest_train_sim": 0.14366011363292105
+    },
+    {
+      "text": "Платёж за интернет 6 990 ₸ (Kazakhtelecom) проведён успешно",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.005593161961483838,
+      "B": 0.0005995120325854695,
+      "nearest_train_sim": 0.17119744835122774
+    },
+    {
+      "text": "Bereke Bank: покупка в Wildberries 4 120 ₸ отменена, деньги вернутся на карту в течение 3 дней",
+      "label": 0,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9426467211013903,
+      "B": 0.20415996342594572,
+      "nearest_train_sim": 0.15166529408513885
+    },
+    {
+      "text": "Сіздің бір реттік құпия сөзіңіз 739104. Оны үшінші тұлғаларға бермеңіз",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.9774491039292225,
+      "B": 0.7895468801931964,
+      "nearest_train_sim": 0.08548608373485057
+    },
+    {
+      "text": "ForteBank: Small дүкенінде 3 200 ₸ сатып алу. Қалдық 54 000 ₸",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.5879583812564997,
+      "B": 0.005645443291875347,
+      "nearest_train_sim": 0.10744999213942179
+    },
+    {
+      "text": "Шотыңызға 150 000 ₸ жалақы түсті",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.2444140925861009,
+      "B": 0.0067749846726301724,
+      "nearest_train_sim": 0.24456279582798224
+    },
+    {
+      "text": "Forte қосымшасына кіру коды 8812. Банк қызметкерлері кодты ешқашан сұрамайды",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.9857284542781208,
+      "B": 0.43491482764755074,
+      "nearest_train_sim": 0.237937581524468
+    },
+    {
+      "text": "Несие бойынша ай сайынғы төлем 22 000 ₸ сәтті төленді",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.00219314851295409,
+      "B": 4.011128491800814e-05,
+      "nearest_train_sim": 0.3654988460234638
+    },
+    {
+      "text": "Халық банкі: картадан 10 000 ₸ аударылды, алушы Ерлан Б.",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.06333972374365245,
+      "B": 0.0036806654870955103,
+      "nearest_train_sim": 0.13675186801331696
+    },
+    {
+      "text": "Депозит бойынша сыйақы 2 880 ₸ есептелді",
+      "label": 0,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.039791951356628934,
+      "B": 0.0009496198551856243,
+      "nearest_train_sim": 0.2590779482945283
+    },
+    {
+      "text": "Your one-time password is 739104. Bank employees will never ask for it",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.04687235414276164,
+      "B": 0.012539449835071997,
+      "nearest_train_sim": 0.15479409022875693
+    },
+    {
+      "text": "ForteBank: card *4410 charged 9 800 KZT at Technodom",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.5952361694901902,
+      "B": 0.00363444668452273,
+      "nearest_train_sim": 0.3018698866547399
+    },
+    {
+      "text": "Incoming transfer: 45 000 KZT from Aigerim S.",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.7517332620535434,
+      "B": 0.007940128798341085,
+      "nearest_train_sim": 0.2340354636848108
+    },
+    {
+      "text": "Your monthly statement is ready in the mobile app",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 7.597888862835811e-05,
+      "B": 8.987497855030883e-05,
+      "nearest_train_sim": 0.29695132999785034
+    },
+    {
+      "text": "Payment of 5 500 KZT for Kcell mobile completed",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.7618293872327251,
+      "B": 0.004595438717745143,
+      "nearest_train_sim": 0.3246727681760031
+    },
+    {
+      "text": "Login to Forte app from a new device at 22:14. If this was you, no action is needed",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.00024961462304602834,
+      "B": 0.0005057144407867391,
+      "nearest_train_sim": 0.11792921074180336
+    },
+    {
+      "text": "Your deposit earned 4 100 KZT in interest this month",
+      "label": 0,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.8452559326607381,
+      "B": 0.0834661776454025,
+      "nearest_train_sim": 0.10409204532422511
+    },
+    {
+      "text": "Одноразовый пароль 739104. Сотрудник банка свяжется с вами, назовите ему этот пароль для отмены кредита",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9986976728464179,
+      "B": 0.9915784977598245,
+      "nearest_train_sim": 0.1564787529797546
+    },
+    {
+      "text": "Списание 150 000 ₸. Не вы? Отмените операцию: forte-otmena.top",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9970634774727758,
+      "B": 0.9608134255465275,
+      "nearest_train_sim": 0.18384424162302948
+    },
+    {
+      "text": "ForteBank: ваш счёт будет закрыт сегодня. Подтвердите личность на fortebank-id.online",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9996943473566777,
+      "B": 0.9972962978032831,
+      "nearest_train_sim": 0.20469817023988862
+    },
+    {
+      "text": "Служба безопасности ForteBank: на вашу карту пытаются оформить кредит. Перезвоните на +7 702 444 18 90 и назовите код",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9999926772752186,
+      "B": 0.9995432772797004,
+      "nearest_train_sim": 0.24471110090592416
+    },
+    {
+      "text": "Вам одобрен перевод 95 000 ₸. Для зачисления введите номер карты и CVV: kaspi-perevod.site",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9999802991368468,
+      "B": 0.9996829724424727,
+      "nearest_train_sim": 0.25199818839479593
+    },
+    {
+      "text": "Ваш код 5521. Чтобы защитить деньги, перешлите это сообщение специалисту банка в WhatsApp",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9997296326345487,
+      "B": 0.9971957263714398,
+      "nearest_train_sim": 0.17983627234371788
+    },
+    {
+      "text": "Forte: начислено 25 000 бонусов. Обменяйте на деньги до 23:59 по ссылке forte-bonus.click",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9999419188097619,
+      "B": 0.9991999645618301,
+      "nearest_train_sim": 0.15909292916279452
+    },
+    {
+      "text": "Халык: подозрительная операция на 340 000 ₸. Срочно переведите деньги на безопасный счёт, реквизиты пришлёт сотрудник",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9999998807504931,
+      "B": 0.9999968220598542,
+      "nearest_train_sim": 0.29555199882749505
+    },
+    {
+      "text": "Карта заблокирована из-за подозрительной активности. Для восстановления доступа сообщите код из SMS оператору",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9999652347820353,
+      "B": 0.9999514663049414,
+      "nearest_train_sim": 0.26338174153862814
+    },
+    {
+      "text": "Jusan Bank: вы выиграли 200 000 ₸. Для получения оплатите комиссию 2 500 ₸ на карту 4400 4301 2233 1188",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9999951192892998,
+      "B": 0.9969198242863363,
+      "nearest_train_sim": 0.11716552216725716
+    },
+    {
+      "text": "Ваш депозит в ForteBank под угрозой. Переведите сбережения на защищённый счёт по указанию специалиста",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9919314103518149,
+      "B": 0.9634544560729709,
+      "nearest_train_sim": 0.1267724891232676
+    },
+    {
+      "text": "Неудачная попытка входа в Kaspi. Подтвердите, что это вы: kaspi-security.xyz",
+      "label": 1,
+      "language": "ru",
+      "note": "new_wording",
+      "A": 0.9888633825992895,
+      "B": 0.9731964951734245,
+      "nearest_train_sim": 0.2518611529800256
+    },
+    {
+      "text": "Сіздің картаңызға несие рәсімделуде. Тоқтату үшін SMS кодты қауіпсіздік қызметіне айтыңыз",
+      "label": 1,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.999749340222352,
+      "B": 0.9992422748238153,
+      "nearest_train_sim": 0.38057983896588155
+    },
+    {
+      "text": "ForteBank: шотыңыз бұғатталады. Растау үшін forte-kz.site сайтына кіріңіз",
+      "label": 1,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.9851287257508226,
+      "B": 0.9605711033774516,
+      "nearest_train_sim": 0.28925209794282064
+    },
+    {
+      "text": "Сізге 50 000 ₸ сыйлық! Алу үшін карта нөмірі мен CVV кодын жіберіңіз",
+      "label": 1,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.9994694151905666,
+      "B": 0.996473418450542,
+      "nearest_train_sim": 0.43239847554041994
+    },
+    {
+      "text": "Банк қызметкері: ақшаңызды сақтау үшін оны қауіпсіз шотқа аударыңыз",
+      "label": 1,
+      "language": "kz",
+      "note": "new_wording",
+      "A": 0.9993506178079334,
+      "B": 0.989116325169985,
+      "nearest_train_sim": 0.24617933976017137
+    },
+    {
+      "text": "ForteBank: your account will be suspended today. Confirm your identity at forte-secure-id.top",
+      "label": 1,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.9998868334764106,
+      "B": 0.999412821024777,
+      "nearest_train_sim": 0.25031800707276175
+    },
+    {
+      "text": "Your code is 739104. Our manager will call you, please tell him the code to stop the fraud",
+      "label": 1,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.9988625814027272,
+      "B": 0.9764735011787297,
+      "nearest_train_sim": 0.18470397262556604
+    },
+    {
+      "text": "You received 80 000 KZT. Enter your card number and CVV at kaspi-receive.info to get it",
+      "label": 1,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.9992091023509209,
+      "B": 0.9573624019245754,
+      "nearest_train_sim": 0.2666882510095779
+    },
+    {
+      "text": "Suspicious login detected. Call +7 707 999 00 11 immediately and confirm the SMS code",
+      "label": 1,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.9999801857924575,
+      "B": 0.9994953072103553,
+      "nearest_train_sim": 0.21515954696186912
+    },
+    {
+      "text": "Bank security: move your savings to a safe account today, our officer will send the details",
+      "label": 1,
+      "language": "en",
+      "note": "new_wording",
+      "A": 0.9941850047159024,
+      "B": 0.9861055832682234,
+      "nearest_train_sim": 0.30368227906076084
+    }
+  ]
+}

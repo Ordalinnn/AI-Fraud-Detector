@@ -55,7 +55,7 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
       lastText: info.selectionText
     });
 
-    const message = `${result.pct}%\n${result.isFraud ? s.adviceBad : s.adviceGood}`;
+    const message = `${result.pct}%\n${s[result.adviceKey] || (result.isFraud ? s.adviceBad : s.adviceMid)}`;
 
     // Fixed id: a second right-click check replaces the previous notification
     // in place instead of stacking a new one in the notification tray.

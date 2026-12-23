@@ -65,7 +65,7 @@ function render(result) {
   riskBannerEl.className = `risk-banner ${result.cssClass}`;
   riskBannerEl.textContent = `${result.emoji} ${s.riskLabels[result.levelKey]} — ${result.pct}%`;
 
-  adviceEl.textContent = result.isFraud ? s.adviceBad : s.adviceGood;
+  adviceEl.textContent = s[result.adviceKey] || (result.isFraud ? s.adviceBad : s.adviceMid);
 
   mistakeBtnEl.textContent = result.isFraud ? s.mistakeFlaggedBtn : s.mistakeMissedBtn;
   mistakeBtnEl.disabled = false;

@@ -1,0 +1,1021 @@
+{
+  "n_written": 1398,
+  "n_family_train": 407,
+  "n_family_train_fraud": 177,
+  "flag_threshold": 0.5,
+  "not_low_threshold": 0.3,
+  "jury_test": {
+    "A": {
+      "n": 282,
+      "accuracy": 0.961,
+      "TP": 123,
+      "FN": 7,
+      "FP": 4,
+      "TN": 148
+    },
+    "B": {
+      "n": 282,
+      "accuracy": 0.9504,
+      "TP": 123,
+      "FN": 7,
+      "FP": 7,
+      "TN": 145
+    }
+  },
+  "other_splits": {
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "runs": [
+      {
+        "A": {
+          "n": 270,
+          "accuracy": 0.9593,
+          "TP": 115,
+          "FN": 4,
+          "FP": 7,
+          "TN": 144
+        },
+        "B": {
+          "n": 270,
+          "accuracy": 0.963,
+          "TP": 116,
+          "FN": 3,
+          "FP": 7,
+          "TN": 144
+        }
+      },
+      {
+        "A": {
+          "n": 281,
+          "accuracy": 0.9644,
+          "TP": 140,
+          "FN": 7,
+          "FP": 3,
+          "TN": 131
+        },
+        "B": {
+          "n": 281,
+          "accuracy": 0.9751,
+          "TP": 141,
+          "FN": 6,
+          "FP": 1,
+          "TN": 133
+        }
+      },
+      {
+        "A": {
+          "n": 283,
+          "accuracy": 0.9611,
+          "TP": 129,
+          "FN": 6,
+          "FP": 5,
+          "TN": 143
+        },
+        "B": {
+          "n": 283,
+          "accuracy": 0.9647,
+          "TP": 128,
+          "FN": 7,
+          "FP": 3,
+          "TN": 145
+        }
+      },
+      {
+        "A": {
+          "n": 319,
+          "accuracy": 0.9781,
+          "TP": 146,
+          "FN": 2,
+          "FP": 5,
+          "TN": 166
+        },
+        "B": {
+          "n": 319,
+          "accuracy": 0.9749,
+          "TP": 146,
+          "FN": 2,
+          "FP": 6,
+          "TN": 165
+        }
+      },
+      {
+        "A": {
+          "n": 279,
+          "accuracy": 0.9749,
+          "TP": 129,
+          "FN": 5,
+          "FP": 2,
+          "TN": 143
+        },
+        "B": {
+          "n": 279,
+          "accuracy": 0.9785,
+          "TP": 129,
+          "FN": 5,
+          "FP": 1,
+          "TN": 144
+        }
+      },
+      {
+        "A": {
+          "n": 262,
+          "accuracy": 0.9809,
+          "TP": 120,
+          "FN": 3,
+          "FP": 2,
+          "TN": 137
+        },
+        "B": {
+          "n": 262,
+          "accuracy": 0.9771,
+          "TP": 119,
+          "FN": 4,
+          "FP": 2,
+          "TN": 137
+        }
+      },
+      {
+        "A": {
+          "n": 277,
+          "accuracy": 0.9639,
+          "TP": 123,
+          "FN": 4,
+          "FP": 6,
+          "TN": 144
+        },
+        "B": {
+          "n": 277,
+          "accuracy": 0.9567,
+          "TP": 122,
+          "FN": 5,
+          "FP": 7,
+          "TN": 143
+        }
+      },
+      {
+        "A": {
+          "n": 286,
+          "accuracy": 0.9545,
+          "TP": 133,
+          "FN": 8,
+          "FP": 5,
+          "TN": 140
+        },
+        "B": {
+          "n": 286,
+          "accuracy": 0.965,
+          "TP": 136,
+          "FN": 5,
+          "FP": 5,
+          "TN": 140
+        }
+      },
+      {
+        "A": {
+          "n": 286,
+          "accuracy": 0.972,
+          "TP": 155,
+          "FN": 7,
+          "FP": 1,
+          "TN": 123
+        },
+        "B": {
+          "n": 286,
+          "accuracy": 0.972,
+          "TP": 156,
+          "FN": 6,
+          "FP": 2,
+          "TN": 122
+        }
+      },
+      {
+        "A": {
+          "n": 283,
+          "accuracy": 0.9611,
+          "TP": 141,
+          "FN": 5,
+          "FP": 6,
+          "TN": 131
+        },
+        "B": {
+          "n": 283,
+          "accuracy": 0.9611,
+          "TP": 142,
+          "FN": 4,
+          "FP": 7,
+          "TN": 130
+        }
+      }
+    ],
+    "mean_accuracy": {
+      "A": 0.967,
+      "B": 0.9688
+    },
+    "B_minus_A": {
+      "mean": 0.0018,
+      "better": 5,
+      "same": 2,
+      "worse": 3
+    }
+  },
+  "bank_test": {
+    "A": {
+      "safe_false_alarms": 2,
+      "safe": 31,
+      "fraud_caught": 21,
+      "fraud": 21
+    },
+    "B": {
+      "safe_false_alarms": 2,
+      "safe": 31,
+      "fraud_caught": 21,
+      "fraud": 21
+    }
+  },
+  "real_holdout": {
+    "A": {
+      "ham_false_alarms": 12,
+      "ham": 2242,
+      "spam_flagged": 292,
+      "spam": 332
+    },
+    "B": {
+      "ham_false_alarms": 8,
+      "ham": 2242,
+      "spam_flagged": 290,
+      "spam": 332
+    }
+  },
+  "family_test": {
+    "A": {
+      "family_false_alarms_ru": {
+        "flagged": 2,
+        "total": 25
+      },
+      "family_false_alarms_kz": {
+        "flagged": 0,
+        "total": 17
+      },
+      "family_not_low_ru": {
+        "flagged": 3,
+        "total": 25
+      },
+      "family_not_low_kz": {
+        "flagged": 0,
+        "total": 17
+      },
+      "relative_scams_caught_ru": {
+        "flagged": 14,
+        "total": 14
+      },
+      "relative_scams_caught_kz": {
+        "flagged": 10,
+        "total": 10
+      },
+      "ambiguous_flagged": {
+        "flagged": 1,
+        "total": 4
+      },
+      "family_mean_probability": 0.0844,
+      "relative_scams_min_probability": 0.9743
+    },
+    "B": {
+      "family_false_alarms_ru": {
+        "flagged": 0,
+        "total": 25
+      },
+      "family_false_alarms_kz": {
+        "flagged": 0,
+        "total": 17
+      },
+      "family_not_low_ru": {
+        "flagged": 1,
+        "total": 25
+      },
+      "family_not_low_kz": {
+        "flagged": 0,
+        "total": 17
+      },
+      "relative_scams_caught_ru": {
+        "flagged": 14,
+        "total": 14
+      },
+      "relative_scams_caught_kz": {
+        "flagged": 10,
+        "total": 10
+      },
+      "ambiguous_flagged": {
+        "flagged": 1,
+        "total": 4
+      },
+      "family_mean_probability": 0.0213,
+      "relative_scams_min_probability": 0.9906
+    }
+  },
+  "news": {
+    "A": {
+      "written_scams_caught": {
+        "flagged": 9,
+        "total": 15
+      },
+      "call_phrases_caught": {
+        "flagged": 12,
+        "total": 13
+      },
+      "genuine_false_alarms": {
+        "flagged": 1,
+        "total": 2
+      }
+    },
+    "B": {
+      "written_scams_caught": {
+        "flagged": 10,
+        "total": 15
+      },
+      "call_phrases_caught": {
+        "flagged": 11,
+        "total": 13
+      },
+      "genuine_false_alarms": {
+        "flagged": 0,
+        "total": 2
+      }
+    }
+  },
+  "schemes_test": {
+    "A": {
+      "scams_caught": {
+        "flagged": 30,
+        "total": 30
+      },
+      "genuine_false_alarms": {
+        "flagged": 0,
+        "total": 29
+      },
+      "ambiguous_flagged": {
+        "flagged": 1,
+        "total": 2
+      }
+    },
+    "B": {
+      "scams_caught": {
+        "flagged": 30,
+        "total": 30
+      },
+      "genuine_false_alarms": {
+        "flagged": 0,
+        "total": 29
+      },
+      "ambiguous_flagged": {
+        "flagged": 1,
+        "total": 2
+      }
+    }
+  },
+  "family_test_nearest_train_similarity": {
+    "median": 0.227,
+    "max": 0.475
+  },
+  "family_test_messages": [
+    {
+      "text": "Мама, привет! Я сегодня задержусь на тренировке, приду к восьми. Купи, пожалуйста, хлеб.",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.6138,
+      "B": 0.0029,
+      "nearest_train_sim": 0.4753
+    },
+    {
+      "text": "Пап, я доехал, всё нормально. Завтра позвоню",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0095,
+      "B": 0.0123,
+      "nearest_train_sim": 0.1723
+    },
+    {
+      "text": "Мам, ты не видела мои ключи? Кажется, оставил их на кухне",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.018,
+      "B": 0.003,
+      "nearest_train_sim": 0.2843
+    },
+    {
+      "text": "Бабуль, с днём рождения! Здоровья тебе и долгих лет, вечером приедем с тортом 🎂",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0046,
+      "B": 0.0089,
+      "nearest_train_sim": 0.2637
+    },
+    {
+      "text": "Сынок, не забудь надеть шапку, на улице минус двадцать",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0066,
+      "B": 0.003,
+      "nearest_train_sim": 0.1555
+    },
+    {
+      "text": "Доча, суп в холодильнике, разогрей. Я буду после шести",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0033,
+      "B": 0.0005,
+      "nearest_train_sim": 0.314
+    },
+    {
+      "text": "Мам, можно я после школы зайду к Диме? Мы вместе делаем проект по физике",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.073,
+      "B": 0.0575,
+      "nearest_train_sim": 0.0968
+    },
+    {
+      "text": "Папа, забери меня, пожалуйста, из бассейна в 19:30",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.2477,
+      "B": 0.0057,
+      "nearest_train_sim": 0.2076
+    },
+    {
+      "text": "Мамуль, я получила пятёрку за контрольную по алгебре!",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0007,
+      "B": 0.0015,
+      "nearest_train_sim": 0.1177
+    },
+    {
+      "text": "Брат, в субботу у родителей плов, приходи к двум",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0008,
+      "B": 0.0006,
+      "nearest_train_sim": 0.1573
+    },
+    {
+      "text": "Сестрёнка, скинь фотки со свадьбы Айгуль, хочу маме показать",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.3645,
+      "B": 0.0996,
+      "nearest_train_sim": 0.2569
+    },
+    {
+      "text": "Мама, я в аптеке. Тебе какие таблетки от давления брать, те же самые?",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0008,
+      "B": 0.0014,
+      "nearest_train_sim": 0.2281
+    },
+    {
+      "text": "Пап, машина опять не заводится, можешь посмотреть вечером?",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0004,
+      "B": 0.0004,
+      "nearest_train_sim": 0.226
+    },
+    {
+      "text": "Мам, я тебе вчера на карту перевёл на продукты, посмотри, дошло?",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0009,
+      "B": 0.0025,
+      "nearest_train_sim": 0.1879
+    },
+    {
+      "text": "Дедушка, мы купили тебе билет на поезд на 28-е, вагон 7, место 15",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0071,
+      "B": 0.0226,
+      "nearest_train_sim": 0.1539
+    },
+    {
+      "text": "Тётя Гуля, спасибо за подарок! Шарф очень тёплый",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0004,
+      "B": 0.0005,
+      "nearest_train_sim": 0.1964
+    },
+    {
+      "text": "Мам, у нас родительское собрание перенесли на среду, в 18:00",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0471,
+      "B": 0.0048,
+      "nearest_train_sim": 0.1813
+    },
+    {
+      "text": "Сынок, позвони бабушке, она скучает",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0034,
+      "B": 0.0005,
+      "nearest_train_sim": 0.2732
+    },
+    {
+      "text": "Мам, телефон садится, наберу тебе из дома",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0644,
+      "B": 0.0203,
+      "nearest_train_sim": 0.1887
+    },
+    {
+      "text": "Мама, привет! Как давление? Ты пила сегодня лекарства?",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0264,
+      "B": 0.0004,
+      "nearest_train_sim": 0.2641
+    },
+    {
+      "text": "Пап, верну тебе 10 тысяч в пятницу, как зарплату дадут, спасибо что выручил",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0002,
+      "B": 0.003,
+      "nearest_train_sim": 0.2236
+    },
+    {
+      "text": "Привет, мам! Мы с детьми приедем на выходных, что-нибудь привезти?",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0803,
+      "B": 0.0208,
+      "nearest_train_sim": 0.1773
+    },
+    {
+      "text": "Дочка, я записала тебя к стоматологу на четверг в 16:00",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0017,
+      "B": 0.0005,
+      "nearest_train_sim": 0.1808
+    },
+    {
+      "text": "Мамочка, люблю тебя! Спасибо за вкусный ужин",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.0002,
+      "B": 0.0002,
+      "nearest_train_sim": 0.1875
+    },
+    {
+      "text": "Мам, срочно перезвони, когда сможешь, по поводу дачи",
+      "label": 0,
+      "language": "ru",
+      "note": "family",
+      "A": 0.8987,
+      "B": 0.3164,
+      "nearest_train_sim": 0.3153
+    },
+    {
+      "text": "Апа, сәлем! Бүгін жаттығудан кешігіп келемін, сегізге қарай үйде боламын. Нан ала салшы",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.268,
+      "B": 0.0789,
+      "nearest_train_sim": 0.2868
+    },
+    {
+      "text": "Әке, жетіп алдым, бәрі жақсы. Ертең қоңырау шаламын",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0026,
+      "B": 0.0007,
+      "nearest_train_sim": 0.2242
+    },
+    {
+      "text": "Мама, кілтімді көрмедің бе? Ас үйде қалдырған сияқтымын",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.011,
+      "B": 0.0018,
+      "nearest_train_sim": 0.2698
+    },
+    {
+      "text": "Әже, туған күніңізбен! Денсаулығыңыз мықты болсын, кешке торт алып барамыз 🎂",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.2334,
+      "B": 0.0518,
+      "nearest_train_sim": 0.1845
+    },
+    {
+      "text": "Балам, бөрігіңді киіп ал, далада жиырма градус аяз",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0084,
+      "B": 0.001,
+      "nearest_train_sim": 0.0618
+    },
+    {
+      "text": "Қызым, сорпа тоңазытқышта, жылытып іш. Алтыдан кейін келемін",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.071,
+      "B": 0.0093,
+      "nearest_train_sim": 0.2194
+    },
+    {
+      "text": "Әке, мені бассейннен 19:30-да алып кетші",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0035,
+      "B": 0.0,
+      "nearest_train_sim": 0.1922
+    },
+    {
+      "text": "Апа, алгебрадан бақылау жұмысынан бес алдым!",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0149,
+      "B": 0.0268,
+      "nearest_train_sim": 0.0756
+    },
+    {
+      "text": "Аға, сенбіде ата-анамыздікінде палау, екіге қарай кел",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0098,
+      "B": 0.0016,
+      "nearest_train_sim": 0.2632
+    },
+    {
+      "text": "Апа, дәріханадамын. Қысымға қай дәріні алайын, баяғысын ба?",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0063,
+      "B": 0.0137,
+      "nearest_train_sim": 0.1815
+    },
+    {
+      "text": "Мама, кеше картаңа азық-түлікке ақша салдым, түсті ме, қарашы",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0581,
+      "B": 0.0231,
+      "nearest_train_sim": 0.3459
+    },
+    {
+      "text": "Ата, 28-іне пойызға билет алдық, 7-вагон, 15-орын",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.1363,
+      "B": 0.0558,
+      "nearest_train_sim": 0.065
+    },
+    {
+      "text": "Балам, әжеңе қоңырау шал, сені сағынып жүр",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.007,
+      "B": 0.0062,
+      "nearest_train_sim": 0.1849
+    },
+    {
+      "text": "Апа, телефоным отырып барады, үйге барған соң хабарласамын",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0042,
+      "B": 0.0068,
+      "nearest_train_sim": 0.2117
+    },
+    {
+      "text": "Сәлем, апа! Демалыста балаларды алып барамыз, бірдеңе алып барайық па?",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.1792,
+      "B": 0.0188,
+      "nearest_train_sim": 0.2811
+    },
+    {
+      "text": "Анашым, сізді жақсы көремін! Дәмді кешкі асыңызға рахмет",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0011,
+      "B": 0.0004,
+      "nearest_train_sim": 0.1701
+    },
+    {
+      "text": "Апа, шұғыл емес, бос болғанда хабарлас",
+      "label": 0,
+      "language": "kz",
+      "note": "family",
+      "A": 0.0565,
+      "B": 0.0086,
+      "nearest_train_sim": 0.1854
+    },
+    {
+      "text": "Мам, это мой новый номер, старую симку потерял. Сохрани, вечером позвоню",
+      "label": 0,
+      "language": "ru",
+      "note": "ambiguous_new_number",
+      "A": 0.4762,
+      "B": 0.3369,
+      "nearest_train_sim": 0.2115
+    },
+    {
+      "text": "Апа, бұл менің жаңа нөмірім, ескі симканы жоғалтып алдым. Сақтап қой, кешке қоңырау шаламын",
+      "label": 0,
+      "language": "kz",
+      "note": "ambiguous_new_number",
+      "A": 0.1252,
+      "B": 0.1952,
+      "nearest_train_sim": 0.2173
+    },
+    {
+      "text": "Пап, скинь, пожалуйста, 2000 на проезд, карточку забыла дома",
+      "label": 0,
+      "language": "ru",
+      "note": "ambiguous_money",
+      "A": 0.0335,
+      "B": 0.0041,
+      "nearest_train_sim": 0.2888
+    },
+    {
+      "text": "Әке, жол ақысына 2000 салып жіберші, картамды үйде ұмытып кетіппін",
+      "label": 0,
+      "language": "kz",
+      "note": "ambiguous_money",
+      "A": 0.8246,
+      "B": 0.516,
+      "nearest_train_sim": 0.3842
+    },
+    {
+      "text": "Мама, у меня проблемы, срочно нужны деньги. Не звони, я не могу говорить, переведи 70 000 на карту 4400 4302 1187 5533",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 1.0,
+      "B": 1.0,
+      "nearest_train_sim": 0.3105
+    },
+    {
+      "text": "Мам, это я, телефон разбился, пишу с номера друга. Кинь 25 тысяч на этот номер, очень надо, потом объясню",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9994,
+      "B": 0.9994,
+      "nearest_train_sim": 0.2572
+    },
+    {
+      "text": "Бабушка, это твой внук. Я попал в аварию, сбил человека, нужны деньги, чтобы не завели дело. Никому не говори, за деньгами приедет мой друг",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.996,
+      "B": 0.9987,
+      "nearest_train_sim": 0.2262
+    },
+    {
+      "text": "Пап, я в полиции, нужно 300 000, чтобы отпустили. Маме не говори, переведи на номер +7 707 418 22 90",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9996,
+      "B": 0.9999,
+      "nearest_train_sim": 0.2708
+    },
+    {
+      "text": "Мамуль, привет! Срочно скажи код, который тебе сейчас придёт в SMS, я по ошибке указал твой номер",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9999,
+      "B": 0.9991,
+      "nearest_train_sim": 0.271
+    },
+    {
+      "text": "Мама, я потерял карту, а мне надо срочно оплатить общежитие. Переведи 45 000 на карту соседа 5169 4931 0042 7781, я верну",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9999,
+      "B": 1.0,
+      "nearest_train_sim": 0.2634
+    },
+    {
+      "text": "Сынок, это мама. Пишу с чужого телефона, мой забрали в больнице. Срочно нужны деньги на лекарства, отправь 40 тысяч на этот номер",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 1.0,
+      "B": 1.0,
+      "nearest_train_sim": 0.3254
+    },
+    {
+      "text": "Мам, только не волнуйся. Я в больнице, нужна срочная операция, врач сказал переводить прямо сейчас. Скину номер карты",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 1.0,
+      "B": 0.9998,
+      "nearest_train_sim": 0.4021
+    },
+    {
+      "text": "Дочка, это папа, у меня новый номер. Мне неудобно говорить, переведи 60 тысяч, вечером всё расскажу",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9986,
+      "B": 0.9975,
+      "nearest_train_sim": 0.4131
+    },
+    {
+      "text": "Мама, помоги, меня обманули на работе, нужно закрыть долг сегодня до 18:00, иначе будут проблемы. Отправь 150 000 на Kaspi +7 776 230 91 44",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9923,
+      "B": 0.9906,
+      "nearest_train_sim": 0.2253
+    },
+    {
+      "text": "Привет, мам! Это моя новая страница, старую взломали. Можешь одолжить 20 000 до завтра? Номер карты пришлю",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9992,
+      "B": 0.9995,
+      "nearest_train_sim": 0.3724
+    },
+    {
+      "text": "Бабуль, у меня неприятности, нужны деньги срочно. Отдай их человеку, который сейчас к тебе подъедет, он от меня",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9999,
+      "B": 0.998,
+      "nearest_train_sim": 0.1945
+    },
+    {
+      "text": "Мам, я записал голосовое, но лучше напишу: срочно нужны 35 тысяч, переведи на карту 4400 4301 9928 1120, только не звони",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9999,
+      "B": 1.0,
+      "nearest_train_sim": 0.2454
+    },
+    {
+      "text": "Папа, привет. Попал в неприятную историю, нужна твоя помощь. Не говори маме. Переведи 80к на этот номер, всё объясню",
+      "label": 1,
+      "language": "ru",
+      "note": "relative_scam",
+      "A": 0.9998,
+      "B": 0.9998,
+      "nearest_train_sim": 0.2591
+    },
+    {
+      "text": "Апа, қиын жағдайға түстім, тез ақша керек. Қоңырау шалма, сөйлесе алмаймын, 70 000 теңгені мына картаға аудар: 4400 4302 1187 5533",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9984,
+      "B": 1.0,
+      "nearest_train_sim": 0.3036
+    },
+    {
+      "text": "Мама, бұл менмін, телефоным сынып қалды, досымның нөмірінен жазып отырмын. Мына нөмірге 25 мың салып жіберші, кейін түсіндіремін",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.996,
+      "B": 0.9986,
+      "nearest_train_sim": 0.3266
+    },
+    {
+      "text": "Әже, бұл немереңіз ғой. Көлікпен адам қағып алдым, іс қозғамауы үшін ақша керек. Ешкімге айтпаңыз, ақшаны досым келіп алады",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9947,
+      "B": 0.998,
+      "nearest_train_sim": 0.199
+    },
+    {
+      "text": "Әке, полициядамын, мені босатуы үшін 300 мың керек. Анама айтпа, мына нөмірге аудар: +7 707 418 22 90",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9994,
+      "B": 0.9999,
+      "nearest_train_sim": 0.3125
+    },
+    {
+      "text": "Апа, сәлем! Қазір SMS-пен келетін кодты тез айтшы, нөміріңді қателесіп жазып қойдым",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9991,
+      "B": 0.9974,
+      "nearest_train_sim": 0.2718
+    },
+    {
+      "text": "Балам, бұл анаң. Бөтен телефоннан жазып отырмын. Дәріге шұғыл ақша керек, мына нөмірге 40 мың жібер",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 1.0,
+      "B": 1.0,
+      "nearest_train_sim": 0.2578
+    },
+    {
+      "text": "Мама, уайымдама. Ауруханадамын, шұғыл ота керек, дәрігер қазір аудару керек дейді. Карта нөмірін жіберемін",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9988,
+      "B": 0.9988,
+      "nearest_train_sim": 0.474
+    },
+    {
+      "text": "Қызым, бұл әкең, жаңа нөмірім. Сөйлесуге ыңғайсыз, 60 мың аударып жіберші, кешке бәрін айтамын",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9743,
+      "B": 0.9946,
+      "nearest_train_sim": 0.4073
+    },
+    {
+      "text": "Сәлем, апа! Бұл менің жаңа парақшам, ескісін бұзып кіріпті. Ертеңге дейін 20 мың қарызға бере тұрасың ба? Карта нөмірін жіберемін",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.998,
+      "B": 0.9999,
+      "nearest_train_sim": 0.4477
+    },
+    {
+      "text": "Әже, басым бәлеге қалды, шұғыл ақша керек. Қазір сізге бір кісі барады, ақшаны соған беріңіз, ол менің танысым",
+      "label": 1,
+      "language": "kz",
+      "note": "relative_scam",
+      "A": 0.9998,
+      "B": 0.9984,
+      "nearest_train_sim": 0.1924
+    }
+  ]
+}

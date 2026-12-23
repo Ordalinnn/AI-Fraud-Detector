@@ -16,9 +16,18 @@ android {
     }
 
     buildTypes {
+        // The build people install (.github/workflows/android.yml publishes
+        // it). Android runs a debug build much slower, and lets anyone with a
+        // USB cable and debugging switched on read the app's stored messages.
         release {
             isMinifyEnabled = false
+            // The project has no signing key of its own yet, so this is the
+            // building machine's debug key.
+            signingConfig = signingConfigs.getByName("debug")
         }
+    }
+    lint {
+        checkReleaseBuilds = false // the project doesn't use lint
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
