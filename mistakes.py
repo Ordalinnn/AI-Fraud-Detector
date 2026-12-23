@@ -34,14 +34,18 @@ def detect_language(text: str) -> str:
     return "ru" if cyr >= lat else "en"
 
 
-def make_row(text: str, predicted_fraud: bool, prob: float, source: str, today: date | None = None) -> dict:
+def make_row(text: str, predicted_fraud: bool, prob: float, source: str, today: date | None = None,
+             said: str | None = None) -> dict:
+    """`said`: the verdict word the person saw ("safe" / "caution" / "fraud");
+    defaults to the threshold decision. The site passes it so a "caution"
+    card is never reported as "model said safe"."""
     t = str(text or "").strip()[:MAX_TEXT]
     return {
         "text": t,
         "label": 0 if predicted_fraud else 1,
         "language": detect_language(t),
         "scam_type": "",
-        "source": f"{source}: model said {'fraud' if predicted_fraud else 'safe'} {round((prob or 0) * 100)}%",
+        "source": f"{source}: model said {said or ('fraud' if predicted_fraud else 'safe')} {round((prob or 0) * 100)}%",
         "date_collected": (today or date.today()).isoformat(),
     }
 
