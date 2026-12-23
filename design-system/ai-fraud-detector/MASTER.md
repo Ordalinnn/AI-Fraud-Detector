@@ -85,7 +85,7 @@ They never appear on buttons, links or decoration.
 
   Anything below 16px makes iOS Safari zoom the page on focus.
 - **Numbers** use `font-variant-numeric: tabular-nums` (metrics, dataframes, verdict score, accuracy bars, meter).
-- **Every percentage in the main flow is a whole number.** People see the risk as "N из 100" via `risk_score_100()`, which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables and TXT report also use whole numbers. The exact score, `risk_percent()` (one decimal, capped at 99.9), appears once, in the "Для специалистов" summary row, so it can be compared with the extension's number for the same text; the JSON export keeps raw decimals.
+- **Every percentage in the main flow is a whole number.** People see the risk as "N%" via `risk_score_100()`, which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables and TXT report also use whole numbers. The exact score, `risk_percent()` (one decimal, capped at 99.9), appears once, in the "Для специалистов" summary row, so it can be compared with the extension's number for the same text; the JSON export keeps raw decimals.
 
 ---
 
@@ -110,7 +110,7 @@ The main column is centred with `.block-container { max-width: 820px }` (about 7
    4. **feedback**, one quiet bordered row (`fb_row`): "Результат был точным?" plus the small "Да, верно / Нет, ошибка" kept side by side (`fb_answers`), with the privacy caption (`feedback_privacy_note`) under it;
    5. **"Проверить другое" / "Отправить близкому"** (`next_row`): a pair of equal buttons, side by side when there is room, stacked on a phone (WhatsApp share of the verdict only, never the message);
    6. the **Deep AI card** (`card_deep`), rendered **only when `ANTHROPIC_API_KEY` is set**.
-4. **"Мои проверки":** history as its own section, visible before the first check with a friendly empty state. It is a **compact list** (`.hist-list`) that fits 375px, newest first, last 20: verdict icon + word in the risk colour, "N/100", short time "dd.mm HH:MM", and the start of the text. Each entry stores `LevelKey`, so its word follows a language switch (older entries derive it from the stored risk). It offers a CSV download (every stored field) and "Clear", as a pair.
+4. **"Мои проверки":** history as its own section, visible before the first check with a friendly empty state. It is a **compact list** (`.hist-list`) that fits 375px, newest first, last 20: verdict icon + word in the risk colour, "N%", short time "dd.mm HH:MM", and the start of the text. Each entry stores `LevelKey`, so its word follows a language switch (older entries derive it from the stored risk). It offers a CSV download (every stored field) and "Clear", as a pair.
 5. **"Установить на телефон":** its own section, with the "easiest way" line and an expander holding Android / iPhone / Computer tabs. It is the only way in (`show_install_instructions` still opens the expander).
 6. **"Для специалистов / О модели"** (collapsed expander), which holds every model internal:
    - the decision threshold (default 0.5), the model fingerprint and held-out accuracy bars (with the "~2% is noise" caption);
@@ -150,7 +150,7 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 | high | `shield-alert` | ОПАСНО | Это похоже на мошенничество. | Опасно |
 | critical | `siren` | ОПАСНО | Это похоже на мошенничество. | Опасно |
 
-- **Markup:** `<div id="fraud-result" class="verdict risk-{level}" role="alert|status" aria-atomic="true" tabindex="-1">`. It contains a 52px risk-colour icon tile with a white icon, the word (30/700, risk colour), the sentence (19/600, ink) and the score line "{Уровень} — N из 100" (16, ink-2).
+- **Markup:** `<div id="fraud-result" class="verdict risk-{level}" role="alert|status" aria-atomic="true" tabindex="-1">`. It contains a 52px risk-colour icon tile with a white icon, the word (30/700, risk colour), the sentence (19/600, ink) and the score line "{Уровень} — N%" (16, ink-2).
 - **`role`:** `alert` for high/critical, `status` for low/mid.
 - **After "Проверить":** the page scrolls to the card (`scroll_to_result`; smooth unless reduced motion) and moves focus to it. The card shows an accent focus ring only for keyboard focus (`:focus-visible`).
 - **No level is ever called "safe"** («безопасно», «қауіпсіз»): a low score means "no clear signs", not a guarantee (`tests/test_fraud_logic.py` checks the words). **"mid" never uses green** anywhere: card, history, batch or share text. No result uses a green `st.success` box (`tests/test_app_streamlit.py`).
