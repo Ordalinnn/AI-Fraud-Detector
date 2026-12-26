@@ -25,6 +25,8 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import speech
+from fraud_logic import risk_level
 from translations import get_translations
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -656,7 +658,8 @@ def test_unreadable_txt_file_gives_no_verdict(isolated_cwd):
     at.selectbox(key="mode_select").set_value("file").run()
 
     def check(data):
-        at.file_uploader(key="txt_file_uploader").set_value(("m.txt", data, "text/plain"))
+        # The page sends the file by itself, before the button can be pressed.
+        at.file_uploader(key="txt_file_uploader").set_value(("m.txt", data, "text/plain")).run()
         [b for b in at.button if b.key and "analysis_form" in b.key][0].click().run()
         assert not at.exception, at.exception
 
@@ -759,3 +762,210 @@ def test_batch_says_when_a_message_was_cut(isolated_cwd):
     assert [w.value for w in at.warning] == [notice]
     _batch(at, "short.csv", f"text\n{'я' * 8000}\nПривет\n".encode("utf-8"))
     assert not at.warning and len(at.dataframe[0].value) == 2
+
+
+# =========================
+# Examples and demo messages in the page language
+# =========================
+RU, KZ, EN = "🇷🇺 RU", "🇰🇿 KZ", "🇬🇧 EN"
+EXAMPLES = {"ex_bank_text": True, "ex_relative_text": True, "ex_safe_text": False}  # key -> is it fraud
+DEMOS = {  # option of the demo list -> (key of its message, is it fraud)
+    "Fraud SMS": ("demo_fraud_sms_text", True),
+    "Fraud Call": ("demo_fraud_call_text", True),
+    "Safe Message": ("demo_safe_message_text", False),
+    "Fake Delivery": ("demo_fake_delivery_text", True),
+    "Fake Prize": ("demo_fake_prize_text", True),
+    "Relative Scam": ("demo_relative_scam_text", True),
+    "Fake Job Offer": ("demo_fake_job_offer_text", True),
+    "Marketplace Prepayment Scam": ("demo_marketplace_scam_text", True),
+    "Fake Utility Debt": ("demo_fake_utility_debt_text", True),
+    "Investment Scam": ("demo_investment_scam_text", True),
+}
+READY_TEXTS = {**EXAMPLES, **dict(DEMOS.values())}
+
+
+def _box(at):
+    return at.text_area(key="main_input_text").value
+
+
+def test_each_language_has_its_own_ready_made_texts():
+    def links(text):
+        return [u.rstrip(".") for u in re.findall(r"https?://\S+", text)]
+
+    texts = {lang: get_translations(lang) for lang in (RU, KZ, EN)}
+    for key in READY_TEXTS:
+        ru, kz, en = (texts[lang][key] for lang in (RU, KZ, EN))
+        assert re.search("[әғқңөұүһі]", kz.lower()), kz
+        assert re.search("[а-я]", ru.lower()) and not re.search("[әғқңөұүһі]", ru.lower()), ru
+        assert not re.search("[а-яәғқңөұүһі]", en.lower()), en
+        assert links(ru) == links(kz) == links(en), key  # the same situation, no other site
+
+
+def test_examples_and_demos_fill_the_box_in_the_page_language(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    assert at.selectbox(key="demo_select").options == [get_translations(RU)[k.removesuffix("_text")] for k, _ in DEMOS.values()]
+    for lang in (KZ, EN, RU):
+        T = get_translations(lang)
+        at.radio(key="lang_selector").set_value(lang).run()
+        for key in EXAMPLES:
+            at.button(key=f"example_{key.split('_')[1]}").click().run()
+            assert _box(at) == T[key]
+        for option, (key, _fraud) in DEMOS.items():
+            at.selectbox(key="demo_select").set_value(option).run()
+            assert _box(at) == T[key]
+        assert not at.exception, at.exception
+
+
+def test_ready_made_texts_get_the_verdict_their_label_promises(isolated_cwd):
+    # All of them at once, through the page's own scoring (batch mode). A text
+    # that fails here is reworded; the model and the rules stay as they are.
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    cases = [(get_translations(lang)[key], fraud) for lang in (RU, KZ, EN) for key, fraud in READY_TEXTS.items()]
+    csv = pd.DataFrame({"text": [text for text, _ in cases]}).to_csv(index=False)
+    _batch(at, "examples.csv", csv.encode("utf-8"))
+    rows = at.session_state["batch_result"]["rows"]
+    assert len(rows) == len(cases)
+    for (text, fraud), (_shown, prob) in zip(cases, rows):
+        level = risk_level(prob)[0]
+        assert level in (("high", "critical") if fraud else ("low",)), (text, level, prob)
+
+
+def test_language_switch_keeps_the_text_and_offers_the_demo_again(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="demo_select").set_value("Fake Prize").run()
+    ru_text = get_translations(RU)["demo_fake_prize_text"]
+    _submit_message(at, _box(at))
+    assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
+
+    at.radio(key="lang_selector").set_value(KZ).run()
+    assert not at.exception, at.exception
+    assert _box(at) == ru_text and _card(at)  # the text and the verdict on it stay
+    assert at.selectbox(key="demo_select").value is None  # so that the same demo can be picked again
+    at.selectbox(key="demo_select").set_value("Fake Prize").run()
+    assert _box(at) == get_translations(KZ)["demo_fake_prize_text"]
+    assert "last_result" not in at.session_state and _card(at) is None
+
+    # "Check something else" empties the box and the list as before
+    _submit_message(at, _box(at))
+    assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
+    [b for b in at.button if b.label == get_translations(KZ)["check_another"]][0].click().run()
+    assert _box(at) == "" and at.selectbox(key="demo_select").value is None
+
+    # the visitor's own words are not replaced either
+    at.text_area(key="main_input_text").set_value("Мой текст").run()
+    at.radio(key="lang_selector").set_value(EN).run()
+    assert _box(at) == "Мой текст"
+
+
+# =========================
+# The verdict is for the text in the box, not for what was typed before it
+# =========================
+def _box_keys(at):
+    """(form of the message box, key of the container around that form)."""
+    containers = [m.group() for block in at.main
+                  if (m := re.search(r"message_box_\d+", getattr(getattr(block, "proto", None), "id", "")))]
+    assert len(containers) == 1, containers
+    return at.text_area(key="main_input_text").form_id, containers[0]
+
+
+def test_every_text_the_code_puts_into_the_box_comes_with_a_new_form(isolated_cwd):
+    # The browser keeps the text that was typed but not sent with the FORM and
+    # sends it with the button, although the box shows the example picked since:
+    # a scam in the box got the calm verdict of "hello". AppTest has no unsent
+    # text, so this checks what drops it: another form and another box.
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    seen = [_box_keys(at)]
+
+    def filled(text):
+        assert not at.exception, at.exception
+        assert _box(at) == text
+        form, container = _box_keys(at)
+        assert form not in [f for f, _ in seen] and container not in [c for _, c in seen]
+        seen.append((form, container))
+
+    def kept():
+        assert not at.exception, at.exception
+        assert _box_keys(at) == seen[-1]
+
+    T = get_translations(RU)
+    at.button(key="example_bank").click().run()
+    filled(T["ex_bank_text"])
+    at.button(key="example_bank").click().run()  # the same one again: typed text may be over it
+    filled(T["ex_bank_text"])
+    at.selectbox(key="demo_select").set_value("Fake Prize").run()
+    filled(T["demo_fake_prize_text"])
+
+    # What the visitor does must not re-create the box: it would lose the text
+    # being typed, the cursor and the phone's keyboard.
+    _submit_message(at, _box(at))
+    kept()
+    at.radio(key="lang_selector").set_value(KZ).run()
+    kept()
+    at.selectbox(key="mode_select").set_value("call").run()
+    kept()
+    _submit_message(at, "Мой текст")
+    kept()
+    _submit_message(at, " ")
+    kept()
+
+    _submit_message(at, "Мой текст")
+    [b for b in at.button if b.label == get_translations(KZ)["check_another"]][0].click().run()
+    filled("")
+
+    at.selectbox(key="mode_select").set_value("file").run()
+    kept()
+    at.text_area(key="main_input_text").set_value("Мой текст").run()
+    at.file_uploader(key="txt_file_uploader").set_value(("m.txt", b"\x89PNG\r\n\x1a\n" + bytes(range(256)), "text/plain")).run()
+    filled("")
+    at.run()  # once per file
+    kept()
+
+
+def test_a_link_with_a_text_opens_a_new_form(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    before = _box_keys(at)
+    at.query_params["text"] = SCAM
+    at.run()
+    assert not at.exception, at.exception
+    assert _box(at) == at.session_state["last_result"]["input_text"] == SCAM
+    after = _box_keys(at)
+    assert after[0] != before[0] and after[1] != before[1]
+    at.run()
+    assert _box_keys(at) == after
+
+
+def test_a_transcript_comes_with_a_new_form(isolated_cwd, monkeypatch):
+    # test_speech.py checks real decoding, where speech-to-text is installed.
+    monkeypatch.setattr(speech, "is_available", lambda: True)
+    monkeypatch.setattr(speech, "load_model", lambda size=None: None)
+    monkeypatch.setattr(speech, "transcribe", lambda model, audio, language=None: {
+        "text": SCAM, "language": "ru", "duration": 3.0, "truncated": False})
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("voice").run()
+    before = _box_keys(at)
+    at.file_uploader(key="voice_file_uploader").set_value(("call.wav", b"RIFF", "audio/wav")).run()
+    assert _box_keys(at) == before
+    at.button(key="voice_transcribe_btn").click().run()
+    assert not at.exception, at.exception
+    assert _box(at) == SCAM
+    after = _box_keys(at)
+    assert after[0] != before[0] and after[1] != before[1]
+
+
+def test_only_set_box_writes_the_message_box():
+    # Everything else must go through it, or the new text has the old form.
+    tree = ast.parse(Path(APP_PATH).read_text(encoding="utf-8"))
+    set_box = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "set_box")
+
+    def writes(root):
+        return [n.lineno for n in ast.walk(root) if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store)
+                and isinstance(n.slice, ast.Constant) and n.slice.value == "main_input_text"]
+
+    assert len(writes(set_box)) == 1 and writes(tree) == writes(set_box)

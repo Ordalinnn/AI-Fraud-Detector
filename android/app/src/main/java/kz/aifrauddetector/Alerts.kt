@@ -39,12 +39,13 @@ object Alerts {
         val title = context.getString(R.string.alert_title, pct)
         val snippet = alert.text.replace('\n', ' ').take(140)
         val body = context.getString(R.string.alert_body, alert.app, snippet)
-        val note = if (alert.warningLanguage) context.getString(R.string.note_warning_language) + "\n\n" else ""
+        // the advice comes first: a phone cuts the end of a long notification
+        val note = if (alert.warningLanguage) "\n\n" + context.getString(R.string.note_warning_language) else ""
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body + "\n\n" + note + context.getString(R.string.alert_advice)))
+            .setStyle(Notification.BigTextStyle().bigText(body + "\n\n" + context.getString(R.string.alert_advice) + note))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_MESSAGE)
