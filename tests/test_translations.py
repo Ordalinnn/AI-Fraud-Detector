@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import translations
 from translations import TEXT, LANG_OPTIONS, DEFAULT_LANG, get_translations, validate_translations
 
 
@@ -63,3 +64,10 @@ def test_get_translations_falls_back_for_unknown_language():
 def test_get_translations_returns_requested_language():
     for lang in LANG_OPTIONS:
         assert get_translations(lang) is TEXT[lang]
+
+
+def test_every_model_feature_has_a_label_in_every_language():
+    import fraud_logic
+    for lang, strings in translations.TEXT.items():
+        missing = [k for k in fraud_logic.extract_features("")[0] if f"feat_{k}" not in strings]
+        assert not missing, (lang, missing)

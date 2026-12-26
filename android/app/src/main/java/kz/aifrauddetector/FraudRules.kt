@@ -12,7 +12,8 @@ import java.math.RoundingMode
  * Line-by-line port of fraud_logic.extract_features / rule_boost /
  * is_code_notification / has_warning_language. Word lists, brands and
  * domains come from assets/rules.json, written from fraud_logic.py by
- * scripts/build_android_model.py; the patterns are written out here.
+ * scripts/build_android_model.py; the patterns are written out here. The same
+ * file holds the extension's list of words never shown as suspicious.
  * RulesTest checks features, boost and both checks against what the Python
  * version says on 5,000+ texts.
  *
@@ -48,6 +49,10 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
     private val confusables: Map<Int, Int> = JsonReader.obj(r["confusables"]).entries.associate { (k, v) ->
         k.codePointAt(0) to (v as String).codePointAt(0)
     }
+
+    /** Greetings, pronouns, prepositions and the like, not shown as
+     *  suspicious words. No feature and no probability uses this list. */
+    val commonWords: Set<String> = commonWordsIn(r)
 
     /** What the rules and the text models read: the message with disguises
      *  undone and Latin-letter Russian/Kazakh back in Cyrillic. */
@@ -335,6 +340,11 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
 
         fun load(input: InputStream, translit: Translit?): FraudRules =
             FraudRules(JsonReader.obj(JsonReader.parse(input)), translit)
+
+        /** Only [commonWords], for the light model, which needs no other rule. */
+        fun loadCommonWords(input: InputStream): Set<String> = commonWordsIn(JsonReader.obj(JsonReader.parse(input)))
+
+        private fun commonWordsIn(r: Map<String, Any?>): Set<String> = JsonReader.strings(r["common_words"]).toSet()
 
         private fun lowered(v: Any?): List<String> = JsonReader.strings(v).map { it.lowercase() }
 

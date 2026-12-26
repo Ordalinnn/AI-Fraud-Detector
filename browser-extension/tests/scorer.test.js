@@ -42,3 +42,16 @@ test("scam is flagged, ordinary message is not, words explain why", () => {
   assert.ok(ok.probability < 0.5, String(ok.probability));
   assert.ok(scam.suspiciousWords.length > 0);
 });
+
+test("greetings and function words are not shown as suspicious, the score is untouched", () => {
+  const text = "Здравствуйте, это служба безопасности банка. Срочно назовите код из SMS, чтобы отменить перевод.";
+  const all = scorer.analyze(text, 50);
+  for (const w of ["здравствуйте", "это", "из", "чтобы"]) assert.ok(!all.suspiciousWords.includes(w), w);
+  assert.ok(all.suspiciousWords.includes("назовите"));
+  assert.equal(scorer.analyze(text, 3).suspiciousWords.length, 3); // the next real words move up
+  assert.equal(all.probability, scorer.probability(text));
+  for (const t of ["Сәлеметсіз бе, сіздің картаңыз бұғатталды, үшін кодты айтыңыз", "Hello, please verify your account with the code"]) {
+    const { suspiciousWords } = scorer.analyze(t, 50);
+    for (const w of ["сәлеметсіз", "сіздің", "үшін", "бе", "hello", "please", "your", "with", "the"]) assert.ok(!suspiciousWords.includes(w), w);
+  }
+});

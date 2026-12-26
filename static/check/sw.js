@@ -9,7 +9,7 @@
 // sw.js, installs the new files and deletes the old ones.
 
 // BEGIN GENERATED (scripts/build_web_checker.py)
-const VERSION = "6eef53a5c52470ef";
+const VERSION = "d55a4e62861dc7c4";
 const ASSETS = [
   "app.css",
   "app.js",

@@ -144,6 +144,27 @@ class EnsembleScorerTest {
         for (w in r.suspiciousWords) assertTrue(w, w.first().isLetterOrDigit() && w.last().isLetterOrDigit())
     }
 
+    /** The sentences of the extension's scorer.test.js, for the full model
+     *  and for the light one that takes its place (Scorer.kt). */
+    @Test
+    fun greetingsAndFunctionWordsAreNotShownAsSuspicious() {
+        val common = File("src/main/assets/rules.json").inputStream().use { FraudRules.loadCommonWords(it) }
+        assertEquals(Golden.rules.commonWords, common)
+        val light = File("src/main/assets/char_model.tsv").inputStream().use { FraudScorer.load(it, common) }
+        val cases = listOf(
+            "Здравствуйте, это служба безопасности банка. Срочно назовите код из SMS, чтобы отменить перевод." to
+                listOf("здравствуйте", "это", "из", "чтобы"),
+            "Сәлеметсіз бе, сіздің картаңыз бұғатталды, үшін кодты айтыңыз" to listOf("сәлеметсіз", "сіздің", "үшін", "бе"),
+            "Hello, please verify your account with the code" to listOf("hello", "please", "your", "with", "the"),
+        )
+        for (model in listOf<MessageScorer>(scorer, light)) for ((text, greetings) in cases) {
+            val shown = model.analyze(text, 50).suspiciousWords
+            assertEquals(text, emptyList<String>(), shown.filter { it in greetings })
+            // the next real words take their place
+            assertEquals(text, 3, model.analyze(text).suspiciousWords.size)
+        }
+    }
+
     @Test
     fun tfidfTokensFollowPythonsWordCharacters() {
         assertEquals(listOf("ab", "snake_case", "12", "²³", "к0д"), EnsembleScorer.wordTokens("a ab snake_case 12 é ²³ к0д"))

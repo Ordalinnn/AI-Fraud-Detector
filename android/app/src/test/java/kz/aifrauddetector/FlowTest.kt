@@ -77,6 +77,22 @@ class FlowTest {
         assertEquals("same scam must not be warned about twice", 1, Store(ctx).alerts().size)
     }
 
+    /** The model gives this message 0.99998; without the list of common words
+     *  "здравствуйте" is third among its suspicious words. */
+    @Test
+    fun nothingShows100PercentOrAGreetingAsSuspicious() {
+        post("com.whatsapp", messaging("Здравствуйте, это служба безопасности банка. Ваша карта заблокирована, назовите код из SMS"))
+        val a = Store(ctx).alerts().single()
+        assertTrue("p=${a.probability}", a.probability > 0.995) // the score itself stays as it is
+        assertTrue("${a.words}", a.words.size == 3 && "здравствуйте" !in a.words)
+        assertEquals(ctx.getString(R.string.alert_title, 99),
+            warnings().single().extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        val root = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.decorView
+        val recent = views(root).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+            .single { it.contains("· WhatsApp ·") }
+        assertTrue(recent, recent.contains(" 99% "))
+    }
+
     /** Phones stop apps in the background; the message then waits in the shade. */
     @Test
     fun messagesThatCameWhileTheAppWasStoppedAreCheckedOnce() {
@@ -130,6 +146,7 @@ class FlowTest {
         assertTrue(scorer is FraudScorer)
         assertTrue(scorer.analyze("Ваша карта заблокирована, срочно назовите код из SMS").probability > 0.5)
         assertTrue(scorer.analyze("Привет, как дела?").probability < 0.5)
+        assertEquals(listOf("сообщите", "код"), scorer.analyze("Здравствуйте, сообщите код").suspiciousWords)
     }
 
     @Test
@@ -285,6 +302,7 @@ class FlowTest {
         }
         val scam = shown("Ваша карта заблокирована, назовите код из SMS")
         assertTrue(scam, scam.contains(ctx.getString(R.string.verdict_fraud)) && scam.contains("заблокирована"))
+        assertTrue(scam, scam.contains(" 99% ")) // the model gives it 0.9999
         val code = shown("Код 5531 для подтверждения платежа. Никому не сообщайте код. Код действителен только 5 минут.")
         assertTrue(code, code.contains(ctx.getString(R.string.verdict_safe)) &&
             code.contains(ctx.getString(R.string.note_code_notification)))

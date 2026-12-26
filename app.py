@@ -60,7 +60,7 @@ def _reload_changed_local_modules():
 _reload_changed_local_modules()
 fm = fraud_model
 from fraud_logic import (
-    domain_flags, extract_features, risk_level, risk_percent, advice_key, highlight_text,
+    domain_flags, extract_features, risk_level, risk_percent, reason_keys, advice_key, highlight_text,
     sanitize_for_csv, is_code_notification, CODE_NOTIFICATION_CAP,
     has_warning_language,
 )
@@ -2577,29 +2577,10 @@ data = [
 # them -> `data`.
 training_data = list(data)
 
-def explain(features):
-    # Only explain features that are relevant (non-zero and meaningful).
-    # digit_count/exclamation_count/uppercase_count are raw character
-    # counts, not keyword-list matches - "> 0" is too low a bar for them:
-    # virtually every message has >=1 uppercase letter just from starting
-    # a sentence, and most ordinary messages mention at least one number
-    # (a price, a time, an amount to borrow), which contradicts their own
-    # translated wording ("many numbers", "many capital letters" - see
-    # feat_digit_count/feat_uppercase_count/feat_exclamation_count in
-    # translations.py). url_count is the same kind of bug: its own label
-    # says "Multiple links were detected" (feat_url_count), which a single
-    # link would directly contradict, so it needs a >1 bar too. Every other
-    # count feature matches a specific word from a curated list, where even
-    # one match (e.g. one loan-request phrase) is meaningful on its own, so
-    # those keep the "> 0" bar.
-    irrelevant = {"text_length", "word_count", "avg_word_length"}
-    min_thresholds = {"digit_count": 8, "exclamation_count": 2, "uppercase_count": 5, "url_count": 2}
-    return [
-        T[f"feat_{k}"]
-        for k, v in features.items()
-        if v > 0 and k not in irrelevant and f"feat_{k}" in T
-        and v >= min_thresholds.get(k, 1)
-    ]
+def explain(features, text):
+    """The reasons shown for a message, in the page's language. Which features
+    count as a reason is decided in one place: fraud_logic.reason_keys()."""
+    return [T[f"feat_{k}"] for k in reason_keys(features, text)]
 
 def feature_label(name):
     """Resolves a raw internal feature key (e.g. "urgent_count") to its
@@ -2642,11 +2623,9 @@ def verdict_level(prob, threshold=0.5):
 
 
 def risk_score_100(prob):
-    """The risk as a whole percentage for people: 1 to 99, because no model
-    is certain ("Low risk - 0%" would read as a guarantee). Every percentage on the page is a whole number;
-    fraud_logic.risk_percent() keeps the 1-decimal form for the browser
-    extension only."""
-    return int(max(1, min(99, round(prob * 100))))
+    """The risk as a whole number for people: 1 to 99, the same one the
+    extension and the phone page show (fraud_logic.risk_percent)."""
+    return int(risk_percent(prob))
 
 
 _BANK_RE = re.compile(r"банк|bank|карт|card|kaspi|каспи|halyk|халык|cvv|счёт|счет|шот", re.IGNORECASE)
@@ -2795,7 +2774,7 @@ def render_risk_meter(prob, threshold, title, score_label="", threshold_label=""
     <div class="meter-wrap" role="img" aria-label="{aria}">
         <div class="meter-title">{title}</div>
         <div class="meter-track" aria-hidden="true">
-            <div class="meter-value-label" style="left:{pct:.1f}%;">{score}%</div>
+            <div class="meter-value-label" style="left:{max(7.0, min(93.0, pct)):.1f}%;">{score}%</div>
             <div class="meter-pointer" style="left:{pct:.1f}%;"></div>
             <div class="meter-threshold-line" style="left:{threshold_pct:.1f}%;"></div>
         </div>
@@ -2885,11 +2864,11 @@ def train_models(feature_schema, fingerprint):
 # =========================
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap');
 /* Design system: "Calm guardian" - warm paper, one indigo accent, risk hues
    reserved for verdicts (always icon + word + colour). See
    design-system/ai-fraud-detector/MASTER.md. Light only, matching
-   .streamlit/config.toml. Golos Text covers Kazakh + Russian Cyrillic.
+   .streamlit/config.toml, which also loads Golos Text (Kazakh + Russian
+   Cyrillic). No @import here: nothing in this sheet may wait for the network.
    Injected BEFORE the models train, so the cold-start loading card is styled. */
 
 :root {
@@ -2908,7 +2887,8 @@ st.markdown("""
     --caution: #B45309;  --caution-bg: #FFF7E6;  --caution-line: #F3D9A4;
     --danger: #B91C1C;   --danger-bg: #FEF2F2;   --danger-line: #F5C2C2;
     --critical: #7F1D1D; --critical-bg: #FEE2E2; --critical-line: #EFA9A9;
-    --font: "Golos Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    /* Source Sans comes with Streamlit: the same offline font as its own text */
+    --font: "Golos Text", "Source Sans", Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
     --radius-sm: 12px;
     --radius-md: 16px;
     --radius-lg: 24px;
@@ -3017,7 +2997,14 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
     border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface);
     transition: background-color .15s var(--ease), border-color .15s var(--ease);
 }
-.st-key-lang_selector div[role="radiogroup"] label > div:first-child { display: none; } /* hide the radio dot */
+/* Hide the radio dot (older markup, then Streamlit 1.69): with it the three pills need two rows */
+.st-key-lang_selector div[role="radiogroup"] label > div:first-child:not(:has(p)),
+.st-key-lang_selector div[role="radiogroup"] label div:has(+ [data-testid="stMarkdownContainer"]) { display: none; }
+/* Beside the logo: at the right edge, on one line with it (Streamlit pulls the block under a Markdown text up by 1rem) */
+@media (min-width: 641px) {
+    .st-key-lang_selector { margin-left: auto; }
+    .app-header { margin-bottom: 1rem; }
+}
 .st-key-lang_selector div[role="radiogroup"] label:hover { background: var(--bg); }
 .st-key-lang_selector div[role="radiogroup"] label:has(input:checked) {
     background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
@@ -3082,6 +3069,11 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 /* ---------- Input extras ---------- */
 .examples-title { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 14px 0 6px; }
 .st-key-card_input [class*="st-key-example_"] button { border-radius: 999px !important; font-weight: 500; }
+/* Each example is as wide as its words need: equal thirds cut the longest one off */
+@media (min-width: 641px) {
+    .st-key-examples [data-testid="stHorizontalBlock"] { gap: 8px; }
+    .st-key-examples [data-testid="stColumn"] { flex: 0 1 auto; width: auto; min-width: 0; }
+}
 
 /* ---------- Result: verdict, what to do, why ---------- */
 
@@ -3111,6 +3103,9 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
    the custom lists reset both. */
 .todo-list li { counter-increment: todo; position: relative; margin: 0; padding: 14px 16px 14px 58px; font-size: 17px; line-height: 1.5;
     color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+/* A single action is not step 1 of a list: the same card without a number. */
+.todo-list.todo-one li { padding-left: 16px; }
+.todo-list.todo-one li::before { content: none; }
 /* Streamlit sets display: block on the list, so a grid gap has no effect. */
 .todo-list li + li { margin-top: 10px; }
 .todo-list li::before { content: counter(todo); position: absolute; left: 16px; top: 12px; width: 30px; height: 30px;
@@ -3147,6 +3142,10 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 .meter-value-label { position: absolute; top: -34px; transform: translateX(-50%); white-space: nowrap;
     font-size: 13px; font-weight: 700; color: #FFFFFF; background: var(--ink); padding: 2px 8px; border-radius: 7px; }
 .meter-scale { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; color: var(--muted); }
+/* Zero-width labels, so that "50%" stands exactly under the 50% threshold line */
+.meter-scale span { width: 0; display: flex; justify-content: center; }
+.meter-scale span:first-child { justify-content: flex-start; }
+.meter-scale span:last-child { justify-content: flex-end; }
 .meter-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 14px; color: var(--ink-2); }
 .meter-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .meter-legend b { font-weight: 700; }
@@ -3191,22 +3190,27 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 [data-testid="stFormSubmitButton"] button:hover { background: var(--accent-hover) !important; }
 button:disabled { opacity: .55; cursor: not-allowed; }
 
-textarea, [data-baseweb="input"] input { font-size: 17px !important; line-height: 1.55 !important; color: var(--ink) !important; }
+/* Streamlit dropped the data-baseweb attributes (gone in 1.69), so every rule
+   for a field or a select names its newer data-testid / role as well. */
+textarea, [data-baseweb="input"] input, [data-testid="stTextInputRootElement"] input { font-size: 17px !important; line-height: 1.55 !important; color: var(--ink) !important; }
 [data-testid="stMain"] textarea { font-size: 18px !important; }  /* the message box: the page's one job */
-[data-baseweb="textarea"], [data-baseweb="input"] {
+[data-baseweb="textarea"], [data-baseweb="input"], [data-testid="stTextAreaRootElement"], [data-testid="stTextInputRootElement"] {
     border-color: var(--border-strong) !important; border-radius: var(--radius-md) !important; background: var(--surface) !important;
+    overflow: hidden;  /* the square field inside would cover the rounded corners */
 }
-[data-baseweb="textarea"]:focus-within, [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {
+[data-baseweb="textarea"]:focus-within, [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within,
+[data-testid="stTextAreaRootElement"]:focus-within, [data-testid="stTextInputRootElement"]:focus-within,
+[data-testid="stSelectbox"] [role="group"]:focus-within {
     border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent) !important;
 }
 /* Mode switch (selectbox): 48px tall, 17px text (>=16px: no iOS zoom) */
-[data-baseweb="select"] > div {
+[data-baseweb="select"] > div, [data-testid="stSelectbox"] [role="group"] {
     min-height: 48px; border-color: var(--border-strong) !important; border-radius: var(--radius-sm) !important;
     background: var(--surface) !important;
 }
-[data-baseweb="select"] div, [data-baseweb="select"] input { font-size: 17px !important; }
+[data-baseweb="select"] div, [data-baseweb="select"] input, [data-testid="stSelectbox"] input { font-size: 17px !important; }
 /* The 2px-wide input inside a select: the select's own box shows the focus. */
-[data-baseweb="select"] input[role="combobox"]:focus-visible { outline: none !important; }
+[data-baseweb="select"] input[role="combobox"]:focus-visible, [data-testid="stSelectbox"] input[role="combobox"]:focus-visible { outline: none !important; }
 [role="listbox"] li { min-height: 44px; display: flex; align-items: center; font-size: 17px; }
 textarea { background: var(--surface) !important; }
 [data-testid="stForm"] { border: 0 !important; padding: 0 !important; background: transparent; }
@@ -3220,6 +3224,8 @@ textarea { background: var(--surface) !important; }
    (verdict, lists, footer) set their own sizes. */
 [data-testid="stMain"] [data-testid="stMarkdownContainer"] p:not([class]),
 [data-testid="stMain"] [data-testid="stAlert"] p { font-size: 17px; line-height: 1.6; }
+/* ...except the number of a metric, which Streamlit 1.69 also puts in a <p> */
+[data-testid="stMain"] [data-testid="stMetricValue"] [data-testid="stMarkdownContainer"] p:not([class]) { font-size: 20px; font-weight: 700; line-height: 1.3; }
 [data-testid="stMain"] [data-testid="stWidgetLabel"] p { font-size: 16px; font-weight: 600; }
 /* The advice under "What to do now": the alert colour follows the level
    (error = danger, warning = caution, info = neutral; never "success"). */
@@ -3315,7 +3321,7 @@ textarea { background: var(--surface) !important; }
 .tech-stats > div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
 .tech-stats dt { font-size: 13px; color: var(--muted); line-height: 1.3; }
 .tech-stats dd { margin: 4px 0 0; font-size: 20px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
-.footer-disclaimer { margin: 6px auto 4px; max-width: 60ch; color: var(--muted); font-size: 15px; }
+.footer .footer-disclaimer { margin: 6px auto 4px !important; max-width: 60ch; text-align: center; color: var(--muted); font-size: 15px; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
@@ -3330,6 +3336,7 @@ textarea { background: var(--surface) !important; }
     .app-promise { font-size: 21px; }
     .todo-list li { padding-left: 54px; }
     .st-key-lang_selector div[role="radiogroup"] { justify-content: flex-start; }
+    .st-key-lang_selector { margin-top: 12px; }  /* below the logo here, not beside it */
     [class*="st-key-card_"] { padding: 18px; border-radius: var(--radius-md); }
     .boot-card { margin: 8vh 4px 0; padding: 22px 20px; }
 }
@@ -3372,7 +3379,6 @@ if _boot_state()["trained_key"] != _train_key:
 fraud_model, model_metrics, eval_report = train_models(FEATURE_SCHEMA, MODEL_FINGERPRINT)
 _boot_state()["trained_key"] = _train_key
 _boot_slot.empty()
-lr_model = fraud_model.base.models["lr"]
 rf_model = fraud_model.base.models["rf"]
 gb_model = fraud_model.base.models["gb"]
 tfidf_model = fraud_model.base.models["tfidf"]
@@ -3560,7 +3566,7 @@ st.iframe(PAGE_SCRIPT.replace("__BODY__", """
             var name = c.textContent.replace(/\\s+/g, ' ').trim();
             if (name && el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name);
         });
-        document.querySelectorAll('label[data-baseweb="radio"]').forEach(function (lab) {
+        document.querySelectorAll('[role="radiogroup"] label').forEach(function (lab) {
             var input = lab.querySelector('input[type="radio"]'), name = lab.innerText.trim();
             if (input && name && input.getAttribute('aria-label') !== name) input.setAttribute('aria-label', name);
         });
@@ -3746,7 +3752,8 @@ with st.container(key="card_input"):
         # box: the next check would read the file again, not the example.
         if not file_read:
             st.markdown(f'<div class="examples-title">{T["examples_title"]}</div>', unsafe_allow_html=True)
-            ex_cols = st.columns(len(EXAMPLE_KEYS))
+            with st.container(key="examples"):
+                ex_cols = st.columns(len(EXAMPLE_KEYS))
             for ex_col, ex_key in zip(ex_cols, EXAMPLE_KEYS):
                 ex_col.button(T[f"ex_{ex_key}_label"], key=f"example_{ex_key}", width="stretch",
                               on_click=_fill_example, args=(ex_key,))
@@ -3777,14 +3784,10 @@ _TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Level": "col_le
 
 
 def _people_table(df):
-    """Display copy of a history/batch table: headers in the visitor's
-    language and the risk as a whole percentage (as in the verdict).
-    The stored rows and the CSV downloads keep their original keys/values."""
-    out = df.copy()
-    if "Risk %" in out.columns:
-        out["Risk %"] = pd.to_numeric(out["Risk %"], errors="coerce").round().clip(lower=1, upper=99).astype("Int64")
-    cols = [c for c in _TABLE_HEADERS if c in out.columns] + [c for c in out.columns if c not in _TABLE_HEADERS]
-    return out[cols].rename(columns={k: T[v] for k, v in _TABLE_HEADERS.items()})
+    """Display copy of the batch table: headers in the visitor's language.
+    The CSV download keeps the original keys."""
+    cols = [c for c in _TABLE_HEADERS if c in df.columns] + [c for c in df.columns if c not in _TABLE_HEADERS]
+    return df[cols].rename(columns={k: T[v] for k, v in _TABLE_HEADERS.items()})
 
 def render_disclaimer():
     """The short "prototype, can be wrong" note, next to the outcome it
@@ -3899,7 +3902,7 @@ if mode == "batch" and "batch_result" in st.session_state:
     # Built on every run, so the verdict words follow the language.
     results_df = pd.DataFrame([{
         "Text": t,
-        "Risk %": round(p * 100, 1),
+        "Risk %": risk_score_100(p),
         "Level": risk_style(p, b["threshold"])[0],
         "Verdict": T[VERDICT_BY_LEVEL[verdict_level(p, b["threshold"])][2]],
     } for t, p in b["rows"]])
@@ -3914,10 +3917,7 @@ if mode == "batch" and "batch_result" in st.session_state:
         st.warning(T["batch_truncated"].format(total=b["total"], shown=len(b["rows"])))
     if b["cells_cut"]:
         st.warning(T["batch_cells_truncated"].format(max_chars=MAX_INPUT_CHARS))
-    # (the risk from the score itself, like the verdict card: rounding the
-    # CSV's one decimal again could differ by one)
-    st.dataframe(_people_table(results_df.assign(**{"Risk %": [risk_score_100(p) for _, p in b["rows"]]})),
-                 width="stretch", hide_index=True)
+    st.dataframe(_people_table(results_df), width="stretch", hide_index=True)
     csv_safe_results_df = results_df.assign(Text=results_df["Text"].apply(sanitize_for_csv))
 
     # Counted by the same verdict the rows show (risk_level), so a
@@ -3945,11 +3945,14 @@ if mode == "batch" and "batch_result" in st.session_state:
         )
     with bc2:
         # Not st.bar_chart: it cuts a label at 100px ("Без явных пр…").
+        # Whole numbers on the scale: tickMinStep still gave 0.5 and 1.5 messages.
+        _top = max(_n for _, _n in _counts)
         st.vega_lite_chart(
             pd.DataFrame(_counts, columns=["word", "count"]),
             {"mark": "bar", "encoding": {
                 "y": {"field": "word", "type": "nominal", "sort": None, "title": None, "axis": {"labelLimit": 200}},
-                "x": {"field": "count", "type": "quantitative", "title": None, "axis": {"tickMinStep": 1}},
+                "x": {"field": "count", "type": "quantitative", "title": None, "axis": {
+                    "format": "d", "values": list(range(0, _top + 1, max(1, -(-_top // 4))))}},
             }},
             height=220,
         )
@@ -3976,7 +3979,7 @@ if mode != "batch" and analyze and input_text.strip():
     prob = float(scores["final"][0])
     pred = int(prob >= threshold)
     risk_label, risk_class, emoji = risk_style(prob, threshold)
-    explanations = explain(features)
+    explanations = explain(features, input_text)
     # Disguised text ("к0д", Latin look-alikes, invisible characters) is a
     # warning sign of its own; the models already read it de-disguised.
     if text_normalize.is_disguised(input_text):
@@ -4026,8 +4029,7 @@ if mode != "batch" and analyze and input_text.strip():
     # Save to history with richer info, persisted to disk
     st.session_state.history.append({
         "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "Risk %": round(prob * 100, 1),
-        "RiskShown": risk_score_100(prob),  # the number on the verdict card (not in the CSV)
+        "Risk %": risk_score_100(prob),
         "Level": risk_label,
         "Verdict": T[VERDICT_BY_LEVEL[risk_class.removeprefix("risk-")][2]],
         "LevelKey": risk_class.removeprefix("risk-"),  # shows the entry in any language later
@@ -4128,7 +4130,9 @@ if mode != "batch" and "last_result" in st.session_state:
             st.info(T[_advice], icon=":material/info:")
     _actions = todo_steps(level, _advice, r["features"], r["input_text"], r.get("code_notification"))
     if _actions:
-        st.markdown('<ol class="todo-list">' + "".join(f"<li>{T[a]}</li>" for a in _actions) + "</ol>",
+        # The advice above often says all but one of them: one is not numbered.
+        _one = " todo-one" if len(_actions) == 1 else ""
+        st.markdown(f'<ol class="todo-list{_one}">' + "".join(f"<li>{T[a]}</li>" for a in _actions) + "</ol>",
                     unsafe_allow_html=True)
     # The model reads "code / password" as a scam signal, so say why a
     # genuine-looking bank code notification was capped instead of leaving
@@ -4146,7 +4150,7 @@ if mode != "batch" and "last_result" in st.session_state:
     st.markdown(section_title("search", T["why_title"]), unsafe_allow_html=True)
     # Rebuilt from the stored features (same rule as at check time) so the
     # reasons follow a language switch instead of staying in the old language.
-    _why = ([T["feat_disguised"]] if text_normalize.is_disguised(r["input_text"]) else []) + explain(r["features"])
+    _why = ([T["feat_disguised"]] if text_normalize.is_disguised(r["input_text"]) else []) + explain(r["features"], r["input_text"])
     if _why:
         st.markdown('<ul class="why-list">' + "".join(f"<li>{html.escape(e)}</li>" for e in _why[:4]) + "</ul>",
                     unsafe_allow_html=True)
@@ -4285,11 +4289,11 @@ def _history_item(e):
         word, ico = T[VERDICT_BY_LEVEL[lvl][2]], VERDICT_BY_LEVEL[lvl][3]
     else:
         word, ico, lvl = str(e.get("Verdict", "")), "search", "none"
-    # The very number the card showed; entries saved before "RiskShown" existed
-    # round the stored one-decimal risk.
+    # "Risk %" is the very number the card showed. Older entries hold one
+    # decimal there, and for a while the shown number apart, in "RiskShown".
     shown = e.get("RiskShown")
     if not isinstance(shown, int) and risk is not None:
-        shown = int(max(1, min(99, round(risk))))
+        shown = risk_score_100(risk / 100)
     score = f"{shown}%" if shown is not None else ""
     raw_time = str(e.get("Time", ""))
     try:
@@ -4370,7 +4374,8 @@ with st.expander(T["install_panel_title"], icon=":material/smartphone:",
 # "mistakes" CSV. No tabs: plain sub-headings, read top to bottom.
 # =========================
 with st.expander(T["specialists_title"], icon=":material/science:"):
-    st.slider(T["threshold"], 0.1, 0.9, 0.5, 0.05, key="threshold_slider", help=T["threshold_help"])
+    # Shown as "50%", like every other percentage here; the value stays 0.5.
+    st.slider(T["threshold"], 0.1, 0.9, 0.5, 0.05, format="percent", key="threshold_slider", help=T["threshold_help"])
     st.caption(f":material/info: {T['model_help']} · model {MODEL_FINGERPRINT[:8]}")
 
     st.markdown(f"**{T['model_metrics']}**")
@@ -4388,15 +4393,14 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
         r = st.session_state["last_result"]
         X_input = pd.DataFrame([r["features"]])
         st.divider()
-        # The exact numbers behind the verdict card: the score with one
-        # decimal (risk_percent, the same figure the extension and the phone
-        # page show), signs found, threshold, and how many models voted.
+        # The numbers behind the verdict card: the same whole percentage,
+        # signs found, threshold, and how many models voted.
         st.markdown(
             '<dl class="tech-stats">'
             + "".join(f'<div><dt>{html.escape(label)}</dt><dd>{value}</dd></div>' for label, value in [
                 (T["risk"], f'{risk_percent(r["prob"])}%'),
                 (T["detected"], len(r["explanations"])),
-                (T["threshold"], f'{r["threshold"]:.2f}'),
+                (T["threshold"], f'{r["threshold"] * 100:.0f}%'),
                 (T["models_stacked"], len(fm.BASE_MODELS)),
             ])
             + '</dl>',
@@ -4407,11 +4411,11 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
             st.markdown(render_risk_meter(r["prob"], r["threshold"], T["gauge_title"], T["meter_score"], T["threshold"], T["meter_aria"]), unsafe_allow_html=True)
         with chart_col2:
             st.markdown(f"**{T['model_compare']}**")
-            model_df = pd.DataFrame(
-                {"%": [round(p * 100) for p in _model_probs(r)]},
-                index=[fm.MODEL_DISPLAY_NAMES[k] for k in fm.BASE_MODELS],
-            )
-            st.bar_chart(model_df, height=220)
+            # Plain horizontal bars: full model names and the site's own colours.
+            st.markdown("".join(
+                f'<div class="sb-metric"><div class="sb-metric-row"><span>{fm.MODEL_DISPLAY_NAMES[k]}</span>'
+                f'<b>{risk_percent(p)}%</b></div><div class="sb-bar"><i style="width:{risk_percent(p)}%"></i></div></div>'
+                for k, p in zip(fm.BASE_MODELS, _model_probs(r))), unsafe_allow_html=True)
 
             probs_spread = max(_model_probs(r)) - min(_model_probs(r))
             if probs_spread < 0.15:
@@ -4430,15 +4434,16 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
             st.caption(T["no_domain"])
 
         st.subheader(T["feature_contrib"], anchor=False)
-        coef = lr_model.named_steps["clf"].coef_[0]
         feature_names = list(X_input.columns)
-        contrib = []
-        for name, value, w in zip(feature_names, X_input.iloc[0], coef):
-            contrib.append([feature_label(name), round(float(value), 3), round(float(w), 3), round(float(value) * round(float(w), 3), 3)])
+        contrib = [[feature_label(name)] + [round(x, 3) for x in numbers]
+                   for name, *numbers in fm.lr_contributions(fraud_model, r["features"])]
 
-        contrib_df = pd.DataFrame(contrib, columns=[T["feature_col"], T["value_col"], T["weight_col"], T["contribution_col"]])
+        contrib_df = pd.DataFrame(contrib, columns=[T["feature_col"], T["value_col"], T["std_value_col"], T["weight_col"], T["contribution_col"]])
         st.dataframe(
             contrib_df.sort_values(T["contribution_col"], ascending=False),
+            # The contribution right after the name: as the last of five
+            # columns it was outside the picture on every screen.
+            column_order=[T["feature_col"], T["contribution_col"], T["value_col"], T["std_value_col"], T["weight_col"]],
             width="stretch",
             hide_index=True
         )
@@ -4488,16 +4493,16 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
         ts1, ts2, ts3 = st.columns(3)
         ts1.metric(T["char_count"], r["char_count"])
         ts2.metric(T["word_count"], r["word_count_val"])
-        ts3.metric("URLs", len(r["domains"]))
+        ts3.metric(T["link_count"], len(r["domains"]))
 
         st.subheader(T["report"], anchor=False)
         _lvl = r["risk_class"].removeprefix("risk-")
         _vw, _vs, _, _ = VERDICT_BY_LEVEL[_lvl]
         _adv_key = advice_key(r["prob"], r["threshold"])
-        # the same steps as on the page
+        # the same steps as on the page, a single one without a number there too
+        _steps = todo_steps(_lvl, _adv_key, r["features"], r["input_text"], r.get("code_notification"))
         _advice = "\n".join([T[_adv_key]] + ([T["code_notification_note"]] if r.get("code_notification") else []) + [
-            f"{i}. {T[a]}" for i, a in enumerate(
-                todo_steps(_lvl, _adv_key, r["features"], r["input_text"], r.get("code_notification")), 1)
+            f"{i}. {T[a]}" if len(_steps) > 1 else T[a] for i, a in enumerate(_steps, 1)
         ])
         report = f"""
 AI Fraud Detector Report
@@ -4510,19 +4515,19 @@ INPUT TEXT:
 
 ANALYSIS RESULTS:
 -----------------
-Logistic Regression probability: {r["lr_prob"]*100:.0f}%
-Random Forest probability:       {r["rf_prob"]*100:.0f}%
-Gradient Boosting probability:   {r["gb_prob"]*100:.0f}%
-Text Patterns (TF-IDF) probability: {r["tfidf_prob"]*100:.0f}%
-Char n-grams (LR) probability:   {r.get("char_prob", 0.0)*100:.0f}%
-Neural network (MLP) probability: {r.get("mlp_prob", 0.0)*100:.0f}%
-Plain average of the base models: {r["raw_prob"]*100:.0f}%
+Logistic Regression probability: {risk_percent(r["lr_prob"])}%
+Random Forest probability:       {risk_percent(r["rf_prob"])}%
+Gradient Boosting probability:   {risk_percent(r["gb_prob"])}%
+Text Patterns (TF-IDF) probability: {risk_percent(r["tfidf_prob"])}%
+Char n-grams (LR) probability:   {risk_percent(r.get("char_prob", 0.0))}%
+Neural network (MLP) probability: {risk_percent(r.get("mlp_prob", 0.0))}%
+Plain average of the base models: {risk_percent(r["raw_prob"])}%
 Model agreement spread:          {(max(_model_probs(r)) - min(_model_probs(r)))*100:.0f} pts
 Rule boost (stacker input):      +{r["boost"]*100:.0f}%
-Final fraud risk (stacked, calibrated): {risk_score_100(r["prob"])}%
+Final fraud risk (stacked, calibrated): {risk_percent(r["prob"])}%
 Verdict (as shown):              {T[_vw]} ({"no clear signs of fraud" if _lvl == "low" else VERDICT_SAID[_lvl]})
 Risk level:                      {r["risk_label"]}
-Decision threshold:              {r["threshold"]}
+Decision threshold:              {r["threshold"] * 100:.0f}%
 At or above the threshold:       {"yes" if r["pred"] == 1 else "no"}
 
 DETECTED FEATURES ({len(r["explanations"])}):

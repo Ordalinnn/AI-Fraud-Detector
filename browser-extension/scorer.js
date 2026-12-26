@@ -42,6 +42,27 @@
     return out;
   }
 
+  // Greetings, pronouns, prepositions and the like (RU, KZ, EN). They can push
+  // the score a little, but "suspicious word: hello" explains nothing, so they
+  // are left out of the words SHOWN. The probability does not use this list.
+  const COMMON_WORDS = new Set((
+    "здравствуйте здравствуй привет приветствую приветствуем добрый доброе доброго день дня утро утра вечер вечера " +
+    "уважаемый уважаемая уважаемые пожалуйста спасибо " +
+    "а без бы был была были было быть в вам вами вас ваш ваша ваше вашего вашей вашем вашему вашем ваши ваших вашу во вот вы " +
+    "где да для до его ее её если есть ещё еще же за и из или им их к как когда ко который которая которые кто ли мне мной " +
+    "мой моя мы на над нам нас наш наша не него неё ней нет ни них но о об он она они оно от по под при про с со " +
+    "сам свой своей своего свою себя так также там те тебе тебя то тоже только тот ту тут ты у уже что чтобы эта эти это этого " +
+    "этой этом эту этот я " +
+    "сәлем сәлеметсіз сәлеметсіздер сәлеметсізбе ассалаумағалейкум қайырлы құрметті рахмет өтінеміз күн таң кеш " +
+    "мен менің маған мені сен сенің саған сені сіз сіздің сізге сізді сізден сіздер сіздерге ол оның оған оны біз біздің бізге " +
+    "олар бұл бұны мына мынау осы осында сол сонда және бен пен үшін бойынша туралы арқылы дейін кейін бірақ немесе егер " +
+    "да де та те ма ме ба бе па пе ғой еді екен деп бар емес не кім қалай сондай-ақ тек " +
+    "hello hi hey dear greetings good morning afternoon evening day please thanks thank " +
+    "a an and any are as at be been but by can could did do does for from had has have he her here him his how i if in into is it its " +
+    "me my no not of on or our ours she should so than that the their them then there these they this those to us was we were " +
+    "what when where which who will with would you your yours"
+  ).split(" "));
+
   class CharScorer {
     constructor(vocab, intercept, nMin, nMax, normalize) {
       this.vocab = vocab; // Map: n-gram -> [idf, coef]
@@ -110,7 +131,8 @@
       // shown to people: drop punctuation stuck to the word ("заблокирована,")
       const clean = (w) => w.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "") || w;
       const suspiciousWords = [...new Set(scored.filter((x) => x[1] > 0)
-        .sort((a, b) => b[1] - a[1]).map((x) => clean(x[0])))].slice(0, topWords);
+        .sort((a, b) => b[1] - a[1]).map((x) => clean(x[0])))]
+        .filter((w) => !COMMON_WORDS.has(w)).slice(0, topWords);
       return { probability: this.probability(text), suspiciousWords };
     }
 

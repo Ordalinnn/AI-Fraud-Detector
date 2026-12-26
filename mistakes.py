@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from datetime import date
 
+import fraud_logic
+
 CSV_COLUMNS = ["text", "label", "language", "scam_type", "source", "date_collected"]
 MAX_TEXT = 2000
 _KAZAKH_ONLY = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
@@ -38,14 +40,15 @@ def make_row(text: str, predicted_fraud: bool, prob: float, source: str, today: 
              said: str | None = None) -> dict:
     """`said`: the verdict word the person saw ("safe" / "caution" / "fraud");
     defaults to the threshold decision. The site passes it so a "caution"
-    card is never reported as "model said safe"."""
+    card is never reported as "model said safe". The percentage is the one the
+    person saw too (fraud_logic.risk_percent)."""
     t = str(text or "").strip()[:MAX_TEXT]
     return {
         "text": t,
         "label": 0 if predicted_fraud else 1,
         "language": detect_language(t),
         "scam_type": "",
-        "source": f"{source}: model said {said or ('fraud' if predicted_fraud else 'safe')} {round((prob or 0) * 100)}%",
+        "source": f"{source}: model said {said or ('fraud' if predicted_fraud else 'safe')} {fraud_logic.risk_percent(prob or 0)}%",
         "date_collected": (today or date.today()).isoformat(),
     }
 

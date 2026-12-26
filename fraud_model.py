@@ -439,6 +439,17 @@ class FraudEnsemble:
         return out
 
 
+def lr_contributions(model: "FraudEnsemble", features: dict) -> list[tuple]:
+    """(feature, value, standardised value, weight, contribution) of one message
+    in the feature logistic regression. The model multiplies its weights by the
+    STANDARDISED values, so contributions + intercept = its log-odds."""
+    pipe, names = model.base.models["lr"], list(model.base.columns_)
+    raw = pd.DataFrame([features])[names]
+    z = np.asarray(pipe.named_steps["scaler"].transform(raw))[0]
+    w = pipe.named_steps["clf"].coef_[0]
+    return [(n, float(v), float(s), float(c), float(s * c)) for n, v, s, c in zip(names, raw.iloc[0], z, w)]
+
+
 # =========================
 # EXPORT FOR THE BROWSER EXTENSION
 # =========================

@@ -19,6 +19,8 @@ import hashlib
 import importlib.util
 import io
 import os
+import re
+import sys
 import tarfile
 import tempfile
 import threading
@@ -67,6 +69,14 @@ KAZAKH_MODEL_URL = os.environ.get(
 )
 KAZAKH_MODEL_SHA256 = os.environ.get("WHISPER_KK_MODEL_SHA256", "3839de03315cfdce56377cb9227af0bbf884c8d8bcb565e0663ed5e4cc88f56c")
 MODEL_CACHE_DIR = Path(os.environ.get("WHISPER_CACHE_DIR", Path.home() / ".cache" / "ai-fraud-detector"))
+KAZAKH_MODEL_DIR = "whisper-base-kk-ct2"
+
+# ---- Models inside the project folder ------------------------------------
+# Optional: scripts/prepare_offline_demo.py --bundle copies the models here,
+# so the project folder can be moved to another computer and voice works
+# with no model download. Not in git (GitHub refuses files over 100 MB); when
+# the folder is absent, e.g. on Streamlit Cloud, the caches above are used.
+LOCAL_MODELS_DIR = Path(__file__).resolve().parent / "models" / "voice"
 
 # ---- Vocabulary hint ----------------------------------------------------
 # Whisper's initial prompt biases it towards these spellings, so e.g.
@@ -99,6 +109,30 @@ def model_for_language(language: str | None) -> str:
     return KAZAKH_MODEL if language == "kk" else DEFAULT_MODEL_SIZE
 
 
+def is_complete_model(folder: Path) -> bool:
+    """True if the folder has every file faster-whisper needs, none empty.
+    tokenizer.json matters too: without it faster-whisper goes online."""
+    def present(pattern: str) -> bool:
+        return any(p.is_file() and p.stat().st_size > 0 for p in folder.glob(pattern))
+    return all(present(p) for p in ("model.bin", "config.json", "tokenizer.json", "vocabulary.*"))
+
+
+def local_model_path(spec: str) -> Path | None:
+    """Where a model belongs inside the project folder (it may not be there).
+    None for a Hub repo id or a path to a model: those are used as given."""
+    if spec == KAZAKH_MODEL:
+        return LOCAL_MODELS_DIR / KAZAKH_MODEL_DIR
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", spec) or os.path.isdir(spec):
+        return None
+    return LOCAL_MODELS_DIR / f"whisper-{spec}"
+
+
+def local_model_dir(spec: str) -> Path | None:
+    """The model's folder inside the project, only if it is complete."""
+    path = local_model_path(spec)
+    return path if path is not None and is_complete_model(path) else None
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -107,10 +141,17 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def ensure_kazakh_model(cache_dir: Path = MODEL_CACHE_DIR, url: str = KAZAKH_MODEL_URL,
+def ensure_kazakh_model(cache_dir: Path | None = None, url: str = KAZAKH_MODEL_URL,
                         sha256: str = KAZAKH_MODEL_SHA256) -> Path:
-    """Downloads and unpacks the Kazakh model once; returns its directory."""
-    target = Path(cache_dir) / "whisper-base-kk-ct2"
+    """Returns the Kazakh model's directory: the copy inside the project if it
+    is complete, otherwise MODEL_CACHE_DIR, downloading and unpacking it there
+    once. An explicit cache_dir skips the project copy."""
+    if cache_dir is None:
+        local = local_model_dir(KAZAKH_MODEL)
+        if local is not None:
+            return local
+        cache_dir = MODEL_CACHE_DIR
+    target = Path(cache_dir) / KAZAKH_MODEL_DIR
     if (target / "model.bin").exists():
         return target
     Path(cache_dir).mkdir(parents=True, exist_ok=True)
@@ -130,15 +171,29 @@ def ensure_kazakh_model(cache_dir: Path = MODEL_CACHE_DIR, url: str = KAZAKH_MOD
     return target
 
 
+def resolve_model(spec: str) -> str:
+    """What faster-whisper is given to load: a folder, or the size name /
+    repo id itself, which it looks up in the Hugging Face cache."""
+    if spec == KAZAKH_MODEL:
+        return str(ensure_kazakh_model())
+    return str(local_model_dir(spec) or spec)
+
+
 def load_model(spec: str = DEFAULT_MODEL_SIZE):
-    """Loads a Whisper model: a size name ("small", "base"...) downloaded by
-    faster-whisper, or KAZAKH_MODEL. Callers should cache the result -
+    """Loads a Whisper model: a size name ("small", "base"...) or
+    KAZAKH_MODEL, from the project folder if it is there, otherwise from the
+    cache (downloaded on first use). Callers should cache the result -
     loading takes seconds and hundreds of MB."""
     if not is_available():
         raise TranscriptionError("unavailable")
+    if sys.platform == "win32":
+        # CTranslate2 crashes the whole process (access violation) when an old
+        # C:\\Windows\\System32\\msvcp140.dll is loaded first: seen with 14.28 on
+        # Python 3.12 and 3.14. scikit-learn ships a newer copy and loads it on
+        # import. app.py does that anyway (fraud_model); scripts may not.
+        import sklearn  # noqa: F401
     from faster_whisper import WhisperModel
-    path = str(ensure_kazakh_model()) if spec == KAZAKH_MODEL else spec
-    return WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=CPU_THREADS)
+    return WhisperModel(resolve_model(spec), device="cpu", compute_type="int8", cpu_threads=CPU_THREADS)
 
 
 @contextmanager

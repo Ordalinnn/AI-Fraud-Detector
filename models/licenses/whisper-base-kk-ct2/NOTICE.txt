@@ -1,0 +1,17 @@
+Kazakh speech model (voice mode, used only when the language is Kazakh)
+
+What it is:  Whisper-base fine-tuned for Kazakh speech (trained on ISSAI KSC2)
+Source:      akuzdeuov/whisper-base.kk
+             https://huggingface.co/akuzdeuov/whisper-base.kk
+Licence:     Apache License 2.0, full text in the file LICENSE next to this one
+
+This is a modified copy. Changes made on 10.10.2026:
+- converted from the Hugging Face Transformers format to CTranslate2,
+  weights stored as int8;
+- tokenizer.json made from the tokenizer files of the source model.
+The model was not trained further. The conversion commands are in
+.github/workflows/build-kazakh-model.yml of the AI Fraud Detector repository.
+
+The copies: the folder whisper-base-kk-ct2 and the release file
+whisper-base-kk-ct2-int8.tar.gz. The "all rights reserved" licence of the
+AI Fraud Detector project does not apply to this model.

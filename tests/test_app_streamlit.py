@@ -19,15 +19,17 @@ import ast
 import html
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import fraud_logic
 import speech
 from fraud_logic import risk_level
-from translations import get_translations
+from translations import LANG_OPTIONS, get_translations
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -448,6 +450,69 @@ def test_advice_under_the_verdict_matches_its_colour(isolated_cwd):
     assert not at.success
 
 
+def _html(at):
+    return "\n".join(m.value for m in at.markdown)
+
+
+def test_threshold_is_a_percentage_in_every_language(isolated_cwd):
+    # The specialists' panel said "Decision threshold 0.50" in one box and
+    # "50%" in the risk meter beside it.
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    _submit_message(at, "Срочно! Ваша карта заблокирована, отправьте код из SMS http://secure-login.xyz")
+    for lang in LANG_OPTIONS:
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        T = get_translations(lang)
+        page = _html(at)
+        assert f'<dt>{T["threshold"]}</dt><dd>50%</dd>' in page
+        assert f'{T["threshold"]}: <b>50%</b>' in page
+        slider = at.slider(key="threshold_slider")
+        assert slider.proto.format == "percent"
+        assert slider.value == 0.5, "only the display is a percentage"
+        assert "50%" in T["threshold_help"] and "0.5" not in T["threshold_help"]
+
+
+def test_actions_are_numbered_only_when_there_are_several(isolated_cwd):
+    # Under a low risk the advice already says all but one step, and that one
+    # stood there as "1" without a "2". Under a high risk "already shared a
+    # code or sent money?" comes last, so there are always several.
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    T = get_translations(at.session_state["lang"])
+
+    _submit_message(at, "Здравствуйте, это служба безопасности банка. Срочно назовите код из SMS, "
+                        "чтобы отменить перевод, или откройте http://kaspi-login.xyz")
+    assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
+    page = _html(at)
+    assert f'<ol class="todo-list"><li>{T["act_code"]}</li><li>{T["act_pause"]}</li><li>{T["act_already"]}</li></ol>' in page
+    assert 'class="todo-list todo-one"' not in page
+
+    _submit_message(at, "Мама, я попал в аварию, срочно переведи деньги на карту, никому не говори")
+    assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
+    assert f'<ol class="todo-list"><li>{T["act_relative"]}</li><li>{T["act_pause"]}</li><li>{T["act_already"]}</li></ol>' in _html(at)
+
+    _submit_message(at, "Привет, купи хлеб")
+    assert at.session_state["last_result"]["risk_class"] == "risk-low"
+    assert f'<ol class="todo-list todo-one"><li>{T["act_safe_never"]}</li></ol>' in _html(at)
+
+
+def test_page_style_does_not_wait_for_the_network():
+    # The site is shown without internet. The style block must not import
+    # anything, and the one web font is asked for with an exact address:
+    # Streamlit takes everything after the first colon as the address, so a
+    # fallback list there ends up inside "display=swap".
+    root = Path(APP_PATH).parent
+    app = (root / "app.py").read_text(encoding="utf-8")
+    css = app[app.index("<style>"):app.index("</style>")]
+    assert "@import url" not in css and "http" not in css.replace("http://www.w3.org/2000/svg", "")
+    config = tomllib.loads((root / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
+    name, _, address = config["theme"]["font"].partition(":")
+    assert name == "Golos Text"
+    assert address.endswith("&display=swap")
+    assert '--font: "Golos Text", "Source Sans",' in css  # Source Sans is served by Streamlit itself
+
+
 # ---------------------------------------------------------------------------
 # UI/UX audit fixes (23.12.2026)
 # ---------------------------------------------------------------------------
@@ -508,7 +573,7 @@ def test_todo_steps_show_what_the_advice_does_not_say():
 
 
 def test_risk_shown_to_people_is_never_0_or_100():
-    score = _from_app("risk_score_100")["risk_score_100"]
+    score = _from_app("risk_score_100", risk_percent=fraud_logic.risk_percent)["risk_score_100"]
     assert [score(p) for p in (0.0, 0.004, 0.594, 0.5947, 0.999, 1.0)] == [1, 1, 59, 59, 99, 99]
 
 

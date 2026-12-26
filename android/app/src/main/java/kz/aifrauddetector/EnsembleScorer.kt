@@ -87,7 +87,7 @@ class EnsembleScorer private constructor(file: ModelFile, private val rules: Fra
     private val char = JsonReader.obj(m["char"])
     private val charVocab = vocabulary(file, "char") // weight = coefficient
     private val charScorer = JsonReader.ints(char["ngram_range"]).let { (lo, hi) ->
-        FraudScorer(charVocab, JsonReader.num(char["intercept"]), lo, hi, normalize = false)
+        FraudScorer(charVocab, JsonReader.num(char["intercept"]), lo, hi, normalize = false, commonWords = rules.commonWords)
     }
 
     private val mlp = JsonReader.obj(m["mlp"])
