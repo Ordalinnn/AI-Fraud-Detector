@@ -4,6 +4,7 @@ server keeps running, the app must pick up the new keys instead of failing
 with KeyError (seen in production with "share_title").
 """
 import os
+import re
 import time
 from pathlib import Path
 
@@ -42,3 +43,14 @@ def _run(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     import sys
     assert "howto_android" in sys.modules["translations"].TEXT["🇷🇺 RU"]
+
+
+def test_every_local_module_of_the_app_is_in_the_reload_list():
+    # A module left out (message_files when it was new) would stay at its old
+    # version on the running server until someone reboots the app.
+    app = Path(APP_PATH)
+    source = app.read_text(encoding="utf-8")
+    imported = {m for m in re.findall(r"^import (\w+)$", source, re.M) if (app.parent / f"{m}.py").exists()}
+    listed = re.search(r"mods = \(([^)]*)\)", source).group(1)
+    assert "message_files" in imported
+    assert imported == {name.strip() for name in listed.split(",") if name.strip()}

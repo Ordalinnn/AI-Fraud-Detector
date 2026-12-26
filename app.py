@@ -22,6 +22,7 @@ import mistakes
 import deep_analysis
 import fraud_logic
 import fraud_model
+import message_files
 import speech
 import translations
 
@@ -35,7 +36,8 @@ def _reload_changed_local_modules():
     # In dependency order. If any changed, reload it and everything after it
     # (fraud_logic does `from text_normalize import ...`, so it must be
     # reloaded to pick up a new text_normalize).
-    mods = (text_normalize, mistakes, fraud_logic, fraud_model, speech, deep_analysis, translations)
+    mods = (text_normalize, mistakes, fraud_logic, fraud_model, speech, deep_analysis, message_files,
+            translations)
     changed = False
     for mod in mods:
         mod = sys.modules.get(mod.__name__, mod)
@@ -516,7 +518,9 @@ def shared_text_from_params(params) -> str:
         value = (params.get(key) or "").strip()
         if value and not any(value in p for p in parts):
             parts.append(value)
-    return "\n".join(parts)[:MAX_INPUT_CHARS]
+    # One character over the limit is kept, so that the page can see that the
+    # text was longer and say so (text_cut).
+    return "\n".join(parts)[:MAX_INPUT_CHARS + 1]
 
 
 _shared = shared_text_from_params(st.query_params)
@@ -2622,34 +2626,40 @@ def verdict_level(prob, threshold=0.5):
 
 
 def risk_score_100(prob):
-    """The risk as a whole percentage for people (never 100%: no
-    model is certain). Every percentage on the page is a whole number;
+    """The risk as a whole percentage for people: 1 to 99, because no model
+    is certain ("Low risk - 0%" would read as a guarantee). Every percentage on the page is a whole number;
     fraud_logic.risk_percent() keeps the 1-decimal form for the browser
     extension only."""
-    return int(min(99, round(prob * 100)))
+    return int(max(1, min(99, round(prob * 100))))
 
 
 _BANK_RE = re.compile(r"банк|bank|карт|card|kaspi|каспи|halyk|халык|cvv|счёт|счет|шот", re.IGNORECASE)
 _RELATIVE_RE = re.compile(
     r"\b(мам|пап|сынок|доч|брат|сестр|бабул|бабуш|дедул|дедуш|родств|внук|внуч|әже|әпке|туыс|"
-    r"mum\b|mom\b|dad\b|son\b|daughter|grandm|grandp|relative)", re.IGNORECASE)
+    r"mum\b|mom\b|dad\b|son\b|daughter|grandm|grandp|relative|"
+    # Kazakh, whole words only ("апартаменты", "анализ", "агент" are no relatives)
+    r"(?:(?:апа|ана|аға)(?:м|шым)?|(?:әке|көке|тәте)(?:м|шім)?|інім?|қарындас(?:ым)?|ұлым|қызым|балам)\b)",
+    re.IGNORECASE)
 
 
 # Actions the level's advice text (advice_key) already spells out, so the
 # numbered list under it does not repeat them.
 ADVICE_SAYS = {
-    "bad_advice": ("act_link", "act_code", "act_money", "act_bank", "act_block"),
-    "mid_advice": ("act_verify", "act_code"),
+    "bad_advice": ("act_link", "act_money", "act_bank"),
+    "mid_advice": ("act_verify",),
     "good_advice": ("act_safe_doubt",),
 }
 
 
-def advice_actions(level, features, text):
-    """Pure helper (never changes the score): the 2-4 "what to do now"
+def advice_actions(level, features, text, skip=()):
+    """Pure helper (never changes the score): the "what to do now"
     translation keys for a result, picked from the risk level and the
-    features that were actually detected."""
+    features that were actually detected, without those in `skip` (what the
+    advice text above the list already says). One to four steps; for the high
+    and critical levels "act_already" (a code or money is already gone: call
+    the bank and 102) always comes last, on top of that limit."""
     if level == "low":
-        return ["act_safe_doubt", "act_safe_never"]
+        return [a for a in ("act_safe_doubt", "act_safe_never") if a not in skip]
     acts = []
     if features.get("has_link"):
         acts.append("act_link")
@@ -2665,13 +2675,50 @@ def advice_actions(level, features, text):
         acts.append("act_reward")
     if features.get("urgent_count") or features.get("pressure_count") or features.get("threat_count"):
         acts.append("act_pause")
+    acts = [a for a in acts if a not in skip]
     fallback = ["act_block", "act_verify"] if level in ("high", "critical") else ["act_verify", "act_pause"]
     for key in fallback:
         if len(acts) >= 2:
             break
-        if key not in acts:
+        if key not in acts and key not in skip:
             acts.append(key)
-    return acts[:4]
+    return acts[:4] + (["act_already"] if level in ("high", "critical") else [])
+
+
+def todo_steps(level, advice, features, text, code_notification=False):
+    """The numbered list under the advice, on the page and in the TXT report.
+    A genuine-looking bank code notification gets no steps from its words:
+    they read like a scam's ("don't open the link" for the bank's own name)
+    and would contradict the note that says what to do."""
+    if code_notification:
+        return ["act_already"] if level in ("high", "critical") else []
+    return advice_actions(level, features, text, ADVICE_SAYS.get(advice, ()))
+
+
+def one_line(value, limit=None):
+    """`value` as one line of text: all whitespace (line breaks included)
+    collapsed, cut to `limit` characters with an ellipsis."""
+    text = " ".join(str(value).split())
+    return text if limit is None or len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def inert_links(markdown):
+    """`markdown` with its formatting, but with no live link or image: Claude's
+    answer may quote a link from a scam message. An invisible word joiner
+    (U+2060) breaks every link syntax ("[text](", "<", "http://", "www.",
+    "name@", and "&" that could spell one of them); a backslash is not enough, because the page turns a bare address
+    into a link after the escapes are read."""
+    return re.sub(r"(?i)(?<=http)(?=[:\\])|(?<=https)(?=[:\\])|(?<=www)(?=[.\\])"
+                  r"|(?=@)|(?<=[<&])|(?<=\])(?=[(\[:])", "\u2060", markdown)
+
+
+def plain_text(value, limit=60):
+    """Text from a visitor's file or message, made safe to put inside a
+    Markdown string (st.warning and the like): one line, at most `limit`
+    characters, shown literally. Every ASCII punctuation mark is
+    backslash-escaped, which also covers HTML."""
+    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", inert_links(one_line(value, limit)))
+
 
 # Lucide icon paths (MIT) used instead of emoji for structural icons, so
 # they render identically on every OS and inherit the surrounding colour.
@@ -2711,10 +2758,11 @@ def icon(name, cls=""):
             f'{ICON_PATHS[name]}</svg>')
 
 
-def section_title(icon_name, text, tone=None, el_id=None):
+def section_title(icon_name, text, tone=None, el_id=None, focusable=False):
     """Section heading (level 2 for screen readers) with a decorative icon.
-    `tone` is accepted for old call sites and ignored: one neutral icon tile."""
-    id_attr = f' id="{el_id}"' if el_id else ""
+    `tone` is accepted for old call sites and ignored: one neutral icon tile.
+    `focusable` lets scroll_to() move the focus to it."""
+    id_attr = (f' id="{el_id}"' if el_id else "") + (' tabindex="-1"' if focusable else "")
     return (f'<div class="section-title" role="heading" aria-level="2"{id_attr}>'
             f'<span class="sec-ico">{icon(icon_name)}</span><span>{text}</span></div>')
 
@@ -2868,7 +2916,13 @@ html, body, .stApp, button, input, textarea, select { font-family: var(--font) !
 }
 [data-testid="stMain"] a { color: var(--accent); text-underline-offset: 3px; }
 [data-testid="stMain"] a:hover { color: var(--accent-hover); }
-[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--muted) !important; font-size: 15px; }
+/* A long address in the steps breaks instead of widening the page on a phone */
+[data-testid="stMarkdownContainer"] :not(pre) > code { overflow-wrap: anywhere; }
+/* A link drawn as the primary button: white on the accent in every state */
+[data-testid="stMain"] a[data-testid$="LinkButton-primary"], [data-testid="stMain"] a[data-testid$="LinkButton-primary"]:is(:hover, :focus, :active),
+[data-testid="stMain"] a[data-testid$="LinkButton-primary"] p { color: #FFFFFF !important; }
+/* opacity: Streamlit draws captions at .6, which left them at 2.3:1 */
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--muted) !important; font-size: 15px; opacity: 1 !important; }
 [data-testid="stMetricValue"], [data-testid="stDataFrame"], .verdict-risk,
 .hero-stat-val, .sb-metric-row b, .meter-scale, .meter-value-label { font-variant-numeric: tabular-nums; }
 
@@ -3030,8 +3084,10 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 .verdict-label { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: 0.01em; }
 .verdict-say { font-size: 19px; font-weight: 600; color: var(--ink); margin-top: 4px; line-height: 1.4; }
 .verdict-risk { font-size: 16px; color: var(--ink-2); margin-top: 6px; }
-.verdict { scroll-margin-top: 72px; }
-.verdict:focus { outline: none; }
+/* ink-2, not muted: muted is only 4.3:1 on the critical background */
+.verdict-checked { font-size: 15px; color: var(--ink-2); margin-top: 6px; line-height: 1.45; overflow-wrap: anywhere; }
+.verdict, .section-title[tabindex] { scroll-margin-top: 72px; }
+.verdict:focus, .section-title:focus { outline: none; }
 .verdict:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
 .todo-list { counter-reset: todo; list-style: none; margin: 4px 0 18px; padding: 0; }
@@ -3199,7 +3255,7 @@ textarea { background: var(--surface) !important; }
     background: var(--surface); flex-wrap: wrap; row-gap: 6px; }
 .st-key-fb_row .fb-q { font-size: 16px; color: var(--ink-2); font-weight: 500; margin-right: 6px; }
 .st-key-fb_row button { min-height: 44px; padding: 0 12px; font-weight: 500 !important; }
-.st-key-fb_answers { flex-wrap: nowrap; }
+.st-key-fb_answers { flex-wrap: wrap; max-width: 100%; min-width: 0; }  /* side by side, stacked only when too narrow (320px) */
 /* Next steps: a pair, side by side when there is room, stacked on a phone */
 .st-key-next_row, .st-key-hist_actions { margin-top: 10px; flex-wrap: wrap; }
 .st-key-next_row > div, .st-key-hist_actions > div { flex: 1 1 200px !important; min-width: 0; }
@@ -3418,7 +3474,8 @@ def render_voice_input():
             if not result["text"]:
                 st.warning(T["voice_empty"])
             else:
-                st.session_state["main_input_text"] = result["text"][:MAX_INPUT_CHARS]
+                _clear_result()
+                st.session_state["main_input_text"] = result["text"][:MAX_INPUT_CHARS + 1]  # + 1: see text_cut
                 st.session_state["voice_last"] = {k: v for k, v in result.items() if k != "text"}
                 st.rerun()
 
@@ -3494,9 +3551,20 @@ st.iframe(PAGE_SCRIPT.replace("__BODY__", """
 EXAMPLE_KEYS = ["bank", "relative", "safe"]
 
 
+def _clear_result():
+    """Drop the shown verdict: the box no longer holds the text it is about."""
+    for k in ("last_result", "feedback_given", "deep_analysis_result"):
+        st.session_state.pop(k, None)
+
+
+def _clear_batch_result():
+    st.session_state.pop("batch_result", None)
+
+
 def _fill_example(key):
     """Example chip: put a ready-made message into the box (callbacks run
     before the rerun, so the form's text area picks the new value up)."""
+    _clear_result()
     st.session_state["main_input_text"] = T[f"ex_{key}_text"]
     st.session_state["demo_select"] = None  # the list no longer matches the box
 
@@ -3537,6 +3605,7 @@ def apply_demo_change():
     # value from a stale client-side cache - leave the box as it is then.
     selected_demo = st.session_state.get("demo_select")
     if selected_demo in DEMO_TEXTS:
+        _clear_result()
         st.session_state["main_input_text"] = DEMO_TEXTS[selected_demo]
 
 
@@ -3553,8 +3622,14 @@ with st.container(key="card_input"):
 
     if mode == "batch":
         st.markdown(f'<div class="section-subtitle">{T["batch_subtitle"]}</div>', unsafe_allow_html=True)
+        st.caption(T["batch_format_hint"].format(rows=MAX_BATCH_ROWS))
+        # Outside the form: a form reports a new file only on submit, and the
+        # results of the previous file must go as soon as another is chosen.
+        batch_file = st.file_uploader(T["batch_upload"], type=["csv"], key="batch_file_uploader",
+                                      on_change=_clear_batch_result)
         with st.form("batch_form", clear_on_submit=False):
-            batch_file = st.file_uploader(T["batch_upload"], type=["csv"], key="batch_file_uploader")
+            # In the form: outside it, a click on the button right after typing
+            # was lost. The results name their column instead (see below).
             batch_column = st.text_input(T["batch_column"], value="text", key="batch_column_input")
             batch_go = st.form_submit_button(T["batch_run"], width="stretch", type="primary")
 
@@ -3566,56 +3641,97 @@ with st.container(key="card_input"):
         elif mode == "call":
             st.caption(f":material/info: {T['call_transcript_hint']}")
 
+        # Key of the notice shown under the verdict when only the first
+        # MAX_INPUT_CHARS of the text were checked, else None.
+        text_cut = None
+        uploaded, unreadable = None, False
+        if mode == "file":
+            # Outside the form: a form tells the page about a file only when it
+            # is sent, and until then the examples below would stay on offer
+            # although the file is what gets checked.
+            uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader",
+                                        on_change=_clear_result)
         with st.form("analysis_form", clear_on_submit=False):
-            uploaded = None
-            if mode == "file":
-                uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader")
-
-            if uploaded:
-                input_text = uploaded.read().decode("utf-8", errors="ignore")
-                if len(input_text) > MAX_INPUT_CHARS:
-                    input_text = input_text[:MAX_INPUT_CHARS]
-                    st.warning(T["file_truncated"].format(max_chars=MAX_INPUT_CHARS))
+            input_text = message_files.decode_text(uploaded.getvalue()) if uploaded else ""
+            file_read = bool(input_text and input_text.strip())
+            if file_read:
+                text_cut = "file_truncated" if len(input_text) > MAX_INPUT_CHARS else None
                 st.success(T["file_uploaded"])
             else:
+                if uploaded:
+                    # Not readable text (None): an error and no verdict, instead
+                    # of judging the few letters that survive a wrong encoding.
+                    # The error (or no_text, for an empty file) says to paste the
+                    # text into the box, so the box is shown, emptied once per
+                    # file: what it held before is not the text of this file.
+                    if st.session_state.get("file_without_text") != uploaded.file_id:
+                        st.session_state["file_without_text"] = uploaded.file_id
+                        st.session_state["main_input_text"] = ""
+                    unreadable = input_text is None and not st.session_state.get("main_input_text", "").strip()
+                    if unreadable:
+                        st.error(T["file_unreadable"])
                 # Starts EMPTY (a ?text= share link fills it via session_state).
                 input_text = st.text_area(
                     T["input_label"],
                     key="main_input_text",
                     height=180,
-                    max_chars=MAX_INPUT_CHARS,
                     placeholder=T["call_placeholder"] if mode in ("call", "voice") else T["input_placeholder"],
                 )
+                text_cut = "text_truncated" if len(input_text) > MAX_INPUT_CHARS else None
+            # Cut here, not with max_chars on the box: the browser silently
+            # ignores a paste over that limit, and the previous message is checked.
+            input_text = input_text[:MAX_INPUT_CHARS]
 
             analyze = st.form_submit_button(T["analyze"], width="stretch", type="primary",
                                             icon=":material/search:")
             if st.session_state.pop("shared_autorun", False):
                 analyze = True
 
+        if analyze and not input_text.strip():
+            # Right under the button, with the cursor back in the empty box.
+            _clear_result()
+            if not unreadable:  # that error is already shown above the button
+                st.warning(T["no_text"])
+            st.session_state["focus_input"] = True
+
         if st.session_state.pop("focus_input", False):
-            # After "Check something else": put the cursor back in the box.
+            # After "Check something else" or an empty check: put the cursor
+            # back in the box. The token makes the frame re-run every time; the
+            # second try is for the Check button, which takes the focus back
+            # when the form re-enables it.
             st.iframe(PAGE_SCRIPT.replace("__BODY__", """
+                /* focus __TOKEN__ */
+                function box() { return document.querySelector('.st-key-main_input_text textarea'); }
                 setTimeout(function () {
-                    var el = document.querySelector('.st-key-main_input_text textarea');
+                    var el = box();
                     if (el) { el.scrollIntoView({block: 'center'}); el.focus({preventScroll: true}); }
                 }, 300);
-            """), height=1, width=1)
+                setTimeout(function () {
+                    var el = box(), a = document.activeElement;
+                    if (el && a !== el && (!a || a === document.body || a.closest('[data-testid="stFormSubmitButton"]'))) {
+                        el.focus({preventScroll: true});
+                    }
+                }, 1200);
+            """.replace("__TOKEN__", str(time.time_ns()))), height=1, width=1)
 
-        st.markdown(f'<div class="examples-title">{T["examples_title"]}</div>', unsafe_allow_html=True)
-        ex_cols = st.columns(len(EXAMPLE_KEYS))
-        for ex_col, ex_key in zip(ex_cols, EXAMPLE_KEYS):
-            ex_col.button(T[f"ex_{ex_key}_label"], key=f"example_{ex_key}", width="stretch",
-                          on_click=_fill_example, args=(ex_key,))
-        st.selectbox(
-            T["demo"],
-            list(DEMO_TEXTS),
-            index=None,
-            placeholder=T["demo_placeholder"],
-            key="demo_select",
-            on_change=apply_demo_change,
-            format_func=lambda k: T[DEMO_LABEL_KEYS[k]] if k in DEMO_LABEL_KEYS else k,
-            label_visibility="collapsed",
-        )
+        # Examples fill the box, and with a readable file attached there is no
+        # box: the next check would read the file again, not the example.
+        if not file_read:
+            st.markdown(f'<div class="examples-title">{T["examples_title"]}</div>', unsafe_allow_html=True)
+            ex_cols = st.columns(len(EXAMPLE_KEYS))
+            for ex_col, ex_key in zip(ex_cols, EXAMPLE_KEYS):
+                ex_col.button(T[f"ex_{ex_key}_label"], key=f"example_{ex_key}", width="stretch",
+                              on_click=_fill_example, args=(ex_key,))
+            st.selectbox(
+                T["demo"],
+                list(DEMO_TEXTS),
+                index=None,
+                placeholder=T["demo_placeholder"],
+                key="demo_select",
+                on_change=apply_demo_change,
+                format_func=lambda k: T[DEMO_LABEL_KEYS[k]] if k in DEMO_LABEL_KEYS else k,
+                label_visibility="collapsed",
+            )
 
         batch_go = False
         batch_file = None
@@ -3638,7 +3754,7 @@ def _people_table(df):
     The stored rows and the CSV downloads keep their original keys/values."""
     out = df.copy()
     if "Risk %" in out.columns:
-        out["Risk %"] = pd.to_numeric(out["Risk %"], errors="coerce").round().clip(upper=99).astype("Int64")
+        out["Risk %"] = pd.to_numeric(out["Risk %"], errors="coerce").round().clip(lower=1, upper=99).astype("Int64")
     cols = [c for c in _TABLE_HEADERS if c in out.columns] + [c for c in out.columns if c not in _TABLE_HEADERS]
     return out[cols].rename(columns={k: T[v] for k, v in _TABLE_HEADERS.items()})
 
@@ -3649,45 +3765,91 @@ def render_disclaimer():
     st.markdown(f'<p class="outcome-disclaimer">{html.escape(T["disclaimer"])}</p>', unsafe_allow_html=True)
 
 
+def scroll_to(el_id, token):
+    """Bring a fresh result into view and move keyboard/screen-reader focus
+    to it. The token in the script differs per check, so the frame is re-run
+    every time."""
+    st.iframe(PAGE_SCRIPT.replace("__BODY__", """
+        /* check __TOKEN__ */
+        var tries = 0, moved = false;
+        ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(function (name) {
+            document.addEventListener(name, function () { moved = true; }, {once: true, passive: true});
+        });
+        function show(el) {
+            var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            el.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
+        }
+        function go() {
+            var el = document.getElementById('__ID__');
+            if (!el) { if (++tries < 20) setTimeout(go, 150); return; }
+            show(el);
+            el.focus({preventScroll: true});
+        }
+        // The Check button gets focus back when the form re-enables it,
+        // and the result can be re-mounted while the page finishes
+        // rendering: re-focus it then, unless the person moved on.
+        function refocus() {
+            var el = document.getElementById('__ID__'), a = document.activeElement;
+            if (el && a !== el && (!a || a === document.body || a.closest('[data-testid="stFormSubmitButton"]'))) {
+                el.focus({preventScroll: true});
+            }
+            // What was above it (an old warning, the text box) can go after
+            // the scroll and pull it out of view: show it again.
+            var top = el ? el.getBoundingClientRect().top : 0;
+            if (!moved && document.activeElement === el && (top < 0 || top > window.innerHeight / 2)) show(el);
+        }
+        setTimeout(go, 250);
+        setTimeout(refocus, 1200);
+        setTimeout(refocus, 2500);
+    """.replace("__ID__", el_id).replace("__TOKEN__", str(token))), height=1, width=1)
+
+
 # =========================
 # BATCH ANALYSIS
 # =========================
+# The results stay in session_state (like "last_result"), so they survive a
+# language switch or a CSV download. They go when another file is chosen
+# (_clear_batch_result), a new run starts or the mode changes.
+if mode != "batch":
+    _clear_batch_result()
 if mode == "batch" and batch_go:
+    _clear_batch_result()
     if not batch_file:
         st.warning(T["batch_no_file"])
     else:
+        col = batch_column.strip()
         batch_df = None
         try:
-            batch_df = pd.read_csv(batch_file)
+            # With the column, so that a message split at an unquoted comma is
+            # put together in the column that is checked.
+            batch_df = message_files.read_messages(batch_file.getvalue(), col)
         except Exception:
-            try:
-                batch_file.seek(0)
-                batch_df = pd.read_csv(batch_file, sep=";")
-            except Exception:
-                # Neither comma nor semicolon parsing worked — likely not a
-                # CSV at all (wrong file type, corrupted upload, bad
-                # encoding). Show a friendly warning instead of letting the
-                # exception bubble up as an unhandled Streamlit traceback.
-                logger.warning("Failed to parse uploaded batch CSV '%s'", getattr(batch_file, "name", "<unknown>"), exc_info=True)
-                st.error(T["batch_parse_error"])
-
-        if batch_df is not None:
-            col = batch_column.strip()
+            # Never an unhandled Streamlit traceback for a visitor's file.
+            logger.exception("Reading an uploaded batch CSV failed")
+        if batch_df is None:
+            # Not a table of text at all (wrong file type, corrupted upload), or
+            # too large to be a list of messages.
+            logger.warning("Failed to parse uploaded batch CSV '%s'", getattr(batch_file, "name", "<unknown>"))
+            st.error(T["batch_parse_error"])
+        else:
             if col not in batch_df.columns:
+                # Names from the file (a file without a header gives its first
+                # message here): plain text only, never a live link.
+                _names = [plain_text(c, 40) for c in batch_df.columns]
                 st.warning(T["batch_column_not_found"].format(
-                    requested=col, available=", ".join(map(str, batch_df.columns))
+                    requested=plain_text(col, 40),
+                    available=", ".join(_names[:10]) + (", …" if len(_names) > 10 else "")
                 ))
             else:
-                texts = [t for t in batch_df[col].astype(str).fillna("") if t.strip()]
+                texts = [t for t in batch_df[col] if t.strip()]
                 if not texts:
                     st.warning(T["batch_no_column"])
                 else:
                     total_rows = len(texts)
-                    if total_rows > MAX_BATCH_ROWS:
-                        texts = texts[:MAX_BATCH_ROWS]
-                        st.warning(T["batch_truncated"].format(total=total_rows, shown=MAX_BATCH_ROWS))
                     # Also cap each row's length so a handful of pathologically
                     # long cells can't dominate feature-extraction time either.
+                    texts = texts[:MAX_BATCH_ROWS]
+                    cells_cut = any(len(t) > MAX_INPUT_CHARS for t in texts)
                     texts = [t[:MAX_INPUT_CHARS] for t in texts]
 
                     # Vectorized: extract all feature rows once, then a single
@@ -3695,134 +3857,152 @@ if mode == "batch" and batch_go:
                     feats_list = [extract_features(t)[0] for t in texts]
                     with st.spinner(T["batch_loading"]):
                         probs = ensemble_predict(feats_list, texts)["final"]
+                    st.session_state["batch_result"] = {
+                        "rows": [(t[:100] + ("..." if len(t) > 100 else ""), float(p)) for t, p in zip(texts, probs)],
+                        "total": total_rows,
+                        "column": col,
+                        "cells_cut": cells_cut,
+                        "threshold": threshold,
+                    }
+                    st.session_state["scroll_to_batch"] = time.time_ns()
 
-                    results = []
-                    for t, p in zip(texts, probs):
-                        risk_lbl, _, _ = risk_style(p, threshold)
-                        results.append({
-                            "Text": t[:100] + ("..." if len(t) > 100 else ""),
-                            "Risk %": round(p * 100, 1),
-                            "Level": risk_lbl,
-                            "Verdict": T[VERDICT_BY_LEVEL[verdict_level(p, threshold)][2]],
-                        })
+if mode == "batch" and "batch_result" in st.session_state:
+    b = st.session_state["batch_result"]
+    # Built on every run, so the verdict words follow the language.
+    results_df = pd.DataFrame([{
+        "Text": t,
+        "Risk %": round(p * 100, 1),
+        "Level": risk_style(p, b["threshold"])[0],
+        "Verdict": T[VERDICT_BY_LEVEL[verdict_level(p, b["threshold"])][2]],
+    } for t, p in b["rows"]])
 
-                    st.markdown(section_title("table", T["batch_results"], "indigo"), unsafe_allow_html=True)
-                    results_df = pd.DataFrame(results)
-                    st.dataframe(_people_table(results_df), width="stretch", hide_index=True)
-                    csv_safe_results_df = results_df.assign(Text=results_df["Text"].apply(sanitize_for_csv))
+    st.markdown(section_title("table", T["batch_results"], el_id="batch-results", focusable=True), unsafe_allow_html=True)
+    _scroll = st.session_state.pop("scroll_to_batch", False)
+    if _scroll:
+        scroll_to("batch-results", _scroll)
+    # Another name may already be typed above, but not sent yet.
+    st.caption(f'{T["batch_column"]}: {plain_text(b["column"], 40)}')
+    if b["total"] > len(b["rows"]):
+        st.warning(T["batch_truncated"].format(total=b["total"], shown=len(b["rows"])))
+    if b["cells_cut"]:
+        st.warning(T["batch_cells_truncated"].format(max_chars=MAX_INPUT_CHARS))
+    # (the risk from the score itself, like the verdict card: rounding the
+    # CSV's one decimal again could differ by one)
+    st.dataframe(_people_table(results_df.assign(**{"Risk %": [risk_score_100(p) for _, p in b["rows"]]})),
+                 width="stretch", hide_index=True)
+    csv_safe_results_df = results_df.assign(Text=results_df["Text"].apply(sanitize_for_csv))
 
-                    # Counted by the same verdict the rows show (risk_level), so a
-                    # "caution" row is never counted as safe.
-                    _lv = [verdict_level(p, threshold) for p in probs]
-                    _counts = [
-                        (T["short_danger"], sum(1 for v in _lv if v in ("high", "critical"))),
-                        (T["short_caution"], sum(1 for v in _lv if v == "mid")),
-                        (T["short_safe"], sum(1 for v in _lv if v == "low")),
-                    ]
+    # Counted by the same verdict the rows show (risk_level), so a
+    # "caution" row is never counted as safe.
+    _lv = [verdict_level(p, b["threshold"]) for _, p in b["rows"]]
+    _counts = [
+        (T["short_danger"], sum(1 for v in _lv if v in ("high", "critical"))),
+        (T["short_caution"], sum(1 for v in _lv if v == "mid")),
+        (T["short_safe"], sum(1 for v in _lv if v == "low")),
+    ]
 
-                    bc1, bc2 = st.columns([1, 1])
-                    with bc1:
-                        st.markdown(f"**{T['batch_summary']}**")
-                        for _col, (_word, _n) in zip(st.columns(3), _counts):
-                            _col.metric(_word, _n)
-                        st.download_button(
-                            T["download_csv_results"],
-                            csv_safe_results_df.to_csv(index=False).encode("utf-8"),
-                            file_name=f"batch_fraud_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-                            mime="text/csv",
-                            width="stretch",
-                        )
-                    with bc2:
-                        summary_df = pd.DataFrame(
-                            {"Count": [n for _, n in _counts]},
-                            index=[w for w, _ in _counts],
-                        )
-                        st.bar_chart(summary_df, height=220)
-                    render_disclaimer()
+    bc1, bc2 = st.columns([1, 1])
+    with bc1:
+        st.markdown(f"**{T['batch_summary']}**")
+        for _col, (_word, _n) in zip(st.columns(3), _counts):
+            _col.metric(_word, _n)
+        st.download_button(
+            T["download_csv_results"],
+            csv_safe_results_df.to_csv(index=False).encode("utf-8"),
+            file_name=f"batch_fraud_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+    with bc2:
+        summary_df = pd.DataFrame(
+            {"Count": [n for _, n in _counts]},
+            index=[w for w, _ in _counts],
+        )
+        st.bar_chart(summary_df, height=220)
+    render_disclaimer()
 
 # =========================
 # ANALYSIS
 # =========================
-if mode != "batch" and analyze:
-    if not input_text.strip():
-        st.warning(T["no_text"])
-    else:
-        features, domains = extract_features(input_text)
-        X_input = pd.DataFrame([features])
-        char_count = len(input_text)
-        word_count_val = len(input_text.split())
+if mode != "batch" and analyze and input_text.strip():
+    features, domains = extract_features(input_text)
+    X_input = pd.DataFrame([features])
+    char_count = len(input_text)
+    word_count_val = len(input_text.split())
 
-        # Stacked ensemble prediction (6 base models + learned combiner)
-        scores = ensemble_predict([features], [input_text])
-        lr_prob = float(scores["lr"][0])
-        rf_prob = float(scores["rf"][0])
-        gb_prob = float(scores["gb"][0])
-        tfidf_prob = float(scores["tfidf"][0])
-        char_prob = float(scores["char"][0])
-        mlp_prob = float(scores["mlp"][0])
-        raw_prob = float(scores["raw"][0])
-        prob = float(scores["final"][0])
-        pred = int(prob >= threshold)
-        risk_label, risk_class, emoji = risk_style(prob, threshold)
-        explanations = explain(features)
-        # Disguised text ("к0д", Latin look-alikes, invisible characters) is a
-        # warning sign of its own; the models already read it de-disguised.
-        if text_normalize.is_disguised(input_text):
-            explanations.insert(0, T["feat_disguised"])
+    # Stacked ensemble prediction (6 base models + learned combiner)
+    scores = ensemble_predict([features], [input_text])
+    lr_prob = float(scores["lr"][0])
+    rf_prob = float(scores["rf"][0])
+    gb_prob = float(scores["gb"][0])
+    tfidf_prob = float(scores["tfidf"][0])
+    char_prob = float(scores["char"][0])
+    mlp_prob = float(scores["mlp"][0])
+    raw_prob = float(scores["raw"][0])
+    prob = float(scores["final"][0])
+    pred = int(prob >= threshold)
+    risk_label, risk_class, emoji = risk_style(prob, threshold)
+    explanations = explain(features)
+    # Disguised text ("к0д", Latin look-alikes, invisible characters) is a
+    # warning sign of its own; the models already read it de-disguised.
+    if text_normalize.is_disguised(input_text):
+        explanations.insert(0, T["feat_disguised"])
 
-        # A fresh analysis invalidates any deep-analysis result from a
-        # previous message, so it doesn't keep showing stale next to a new
-        # verdict until the user clicks the deep-analysis button again.
-        st.session_state.pop("deep_analysis_result", None)
+    # A fresh analysis invalidates any deep-analysis result from a
+    # previous message, so it doesn't keep showing stale next to a new
+    # verdict until the user clicks the deep-analysis button again.
+    st.session_state.pop("deep_analysis_result", None)
 
-        # Persist the result in session_state so it stays on screen across
-        # reruns triggered by feedback/download/clear-history buttons, which
-        # aren't this form's own submit button and would otherwise make the
-        # whole results section disappear on the next rerun.
-        st.session_state["last_result"] = {
-            "input_text": input_text,
-            "char_count": char_count,
-            "word_count_val": word_count_val,
-            "features": features,
-            "domains": domains,
-            "lr_prob": lr_prob,
-            "rf_prob": rf_prob,
-            "gb_prob": gb_prob,
-            "tfidf_prob": tfidf_prob,
-            "char_prob": char_prob,
-            "mlp_prob": mlp_prob,
-            "raw_prob": raw_prob,
-            "boost": float(scores["boost"][0]),
-            "prob": prob,
-            "pred": pred,
-            "threshold": threshold,
-            "risk_label": risk_label,
-            "risk_class": risk_class,
-            "emoji": emoji,
-            "explanations": explanations,
-            "code_notification": is_code_notification(input_text),
-            "warning_language": has_warning_language(input_text),
-            "lang": lang,
-        }
-        st.session_state.pop("feedback_given", None)
-        # Bring the verdict into view (and focus it) after the rerun. A new
-        # token per check: an unchanged script frame is reused, not re-run,
-        # so a second check in a row would not scroll without it.
-        st.session_state["scroll_to_result"] = time.time_ns()
+    # Persist the result in session_state so it stays on screen across
+    # reruns triggered by feedback/download/clear-history buttons, which
+    # aren't this form's own submit button and would otherwise make the
+    # whole results section disappear on the next rerun.
+    st.session_state["last_result"] = {
+        "input_text": input_text,
+        "text_cut": text_cut,
+        "char_count": char_count,
+        "word_count_val": word_count_val,
+        "features": features,
+        "domains": domains,
+        "lr_prob": lr_prob,
+        "rf_prob": rf_prob,
+        "gb_prob": gb_prob,
+        "tfidf_prob": tfidf_prob,
+        "char_prob": char_prob,
+        "mlp_prob": mlp_prob,
+        "raw_prob": raw_prob,
+        "boost": float(scores["boost"][0]),
+        "prob": prob,
+        "pred": pred,
+        "threshold": threshold,
+        "risk_label": risk_label,
+        "risk_class": risk_class,
+        "emoji": emoji,
+        "explanations": explanations,
+        "code_notification": is_code_notification(input_text),
+        "warning_language": has_warning_language(input_text),
+        "lang": lang,
+    }
+    st.session_state.pop("feedback_given", None)
+    # Bring the verdict into view (and focus it) after the rerun. A new
+    # token per check: an unchanged script frame is reused, not re-run,
+    # so a second check in a row would not scroll without it.
+    st.session_state["scroll_to_result"] = time.time_ns()
 
-        # Save to history with richer info, persisted to disk
-        st.session_state.history.append({
-            "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "Risk %": round(prob * 100, 1),
-            "Level": risk_label,
-            "Verdict": T[VERDICT_BY_LEVEL[risk_class.removeprefix("risk-")][2]],
-            "LevelKey": risk_class.removeprefix("risk-"),  # shows the entry in any language later
-            "Features": len(explanations),
-            "Text": input_text[:70] + ("..." if len(input_text) > 70 else ""),
-        })
-        # Keep the in-memory list bounded too, not just the file on disk.
-        st.session_state.history = st.session_state.history[-MAX_HISTORY_ENTRIES:]
-        save_history(st.session_state.history)
+    # Save to history with richer info, persisted to disk
+    st.session_state.history.append({
+        "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Risk %": round(prob * 100, 1),
+        "RiskShown": risk_score_100(prob),  # the number on the verdict card (not in the CSV)
+        "Level": risk_label,
+        "Verdict": T[VERDICT_BY_LEVEL[risk_class.removeprefix("risk-")][2]],
+        "LevelKey": risk_class.removeprefix("risk-"),  # shows the entry in any language later
+        "Features": len(explanations),
+        "Text": input_text[:70] + ("..." if len(input_text) > 70 else ""),
+    })
+    # Keep the in-memory list bounded too, not just the file on disk.
+    st.session_state.history = st.session_state.history[-MAX_HISTORY_ENTRIES:]
+    save_history(st.session_state.history)
 
 def _model_probs(r):
     """The base-model probabilities of a stored result, in fm.BASE_MODELS
@@ -3844,8 +4024,7 @@ def _check_another():
     """'Check something else': empty box, old verdict gone, cursor in the box."""
     st.session_state["main_input_text"] = ""
     st.session_state["demo_select"] = None  # else the same demo can't be picked again
-    for k in ("last_result", "feedback_given", "deep_analysis_result"):
-        st.session_state.pop(k, None)
+    _clear_result()
     st.session_state["focus_input"] = True
 
 
@@ -3884,37 +4063,19 @@ if mode != "batch" and "last_result" in st.session_state:
         f'<span class="verdict-ico">{icon(v_icon)}</span>'
         f'<div class="verdict-body"><div class="verdict-label">{T[v_word]}</div>'
         f'<div class="verdict-say">{T[v_say]}</div>'
-        f'<div class="verdict-risk">{score_line}</div></div></div>',
+        f'<div class="verdict-risk">{score_line}</div>'
+        # What was checked, last (the verdict is read out first): the server
+        # can't know that someone is already typing another text into the box.
+        f'<div class="verdict-checked">{T["verdict_checked"].format(text=html.escape(one_line(r["input_text"], 60)))}</div>'
+        f'</div></div>',
         unsafe_allow_html=True,
     )
+    if r.get("text_cut"):
+        st.warning(T[r["text_cut"]].format(max_chars=MAX_INPUT_CHARS))
     _scroll = st.session_state.pop("scroll_to_result", False)
     if _scroll:
-        # After "Check" (or opening a shared link): bring the verdict into
-        # view and move keyboard/screen-reader focus to it. The token in the
-        # script differs per check, so the frame is re-run every time.
-        st.iframe(PAGE_SCRIPT.replace("__BODY__", """
-            /* check __TOKEN__ */
-            var tries = 0;
-            function go() {
-                var el = document.getElementById('fraud-result');
-                if (!el) { if (++tries < 20) setTimeout(go, 150); return; }
-                var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-                el.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
-                el.focus({preventScroll: true});
-            }
-            // The Check button gets focus back when the form re-enables it,
-            // and the verdict can be re-mounted while the page finishes
-            // rendering: re-focus it then, unless the person moved on.
-            function refocus() {
-                var el = document.getElementById('fraud-result'), a = document.activeElement;
-                if (el && a !== el && (!a || a === document.body || a.closest('[data-testid="stFormSubmitButton"]'))) {
-                    el.focus({preventScroll: true});
-                }
-            }
-            setTimeout(go, 250);
-            setTimeout(refocus, 1200);
-            setTimeout(refocus, 2500);
-        """.replace("__TOKEN__", str(_scroll))), height=1, width=1)
+        # After "Check" (or opening a shared link)
+        scroll_to("fraud-result", _scroll)
 
     # What to do now. First the advice for the coloured level
     # (fraud_logic.advice_key, the same three texts as the extension and the
@@ -3931,12 +4092,7 @@ if mode != "batch" and "last_result" in st.session_state:
             st.warning(T[_advice], icon=":material/help:")
         else:
             st.info(T[_advice], icon=":material/info:")
-    # No list for a genuine-looking bank code notification: the actions read
-    # its words as a scam's ("don't open the link" for the bank's own name)
-    # and would contradict the note below, which says what to do.
-    _actions = [] if r.get("code_notification") else [
-        a for a in advice_actions(level, r["features"], r["input_text"])
-        if a not in ADVICE_SAYS.get(_advice, ())]
+    _actions = todo_steps(level, _advice, r["features"], r["input_text"], r.get("code_notification"))
     if _actions:
         st.markdown('<ol class="todo-list">' + "".join(f"<li>{T[a]}</li>" for a in _actions) + "</ol>",
                     unsafe_allow_html=True)
@@ -3969,7 +4125,9 @@ if mode != "batch" and "last_result" in st.session_state:
             st.markdown(box, unsafe_allow_html=True)
     # The marked-up message, then a legend for ONLY the categories actually
     # marked in it (none at all when nothing is highlighted).
-    _marked = highlight_text(r["input_text"])
+    # (every line ending as "\n", which highlight_text turns into <br>: a lone
+    # "\r" from a file is a line ending in Markdown too and could end the block)
+    _marked = highlight_text(r["input_text"].replace("\r\n", "\n").replace("\r", "\n"))
     _present = [c for c in HL_CATEGORIES if f'class="hl-{c}"' in _marked]
     st.markdown(
         f'<div class="highlight-box">{_marked}</div>'
@@ -4068,7 +4226,7 @@ if mode != "batch" and "last_result" in st.session_state:
 
             if st.session_state.get("deep_analysis_result"):
                 st.markdown(f"**{T['deep_analysis_result_title']}**")
-                st.info(st.session_state["deep_analysis_result"])
+                st.info(inert_links(st.session_state["deep_analysis_result"]))
 
 # =========================
 # MY CHECKS (history) - its own section below the result, shown before the
@@ -4093,17 +4251,26 @@ def _history_item(e):
         word, ico = T[VERDICT_BY_LEVEL[lvl][2]], VERDICT_BY_LEVEL[lvl][3]
     else:
         word, ico, lvl = str(e.get("Verdict", "")), "search", "none"
-    score = f"{int(min(99, round(risk)))}%" if risk is not None else ""
+    # The very number the card showed; entries saved before "RiskShown" existed
+    # round the stored one-decimal risk.
+    shown = e.get("RiskShown")
+    if not isinstance(shown, int) and risk is not None:
+        shown = int(max(1, min(99, round(risk))))
+    score = f"{shown}%" if shown is not None else ""
     raw_time = str(e.get("Time", ""))
     try:
         when = datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S").strftime("%d.%m %H:%M")
     except ValueError:
         when = raw_time
+    # One line, whatever is stored: a blank line inside the text would end the
+    # HTML block in Markdown and turn the rest of a scam message into live
+    # links, headings and images.
+    text = html.escape(one_line(e.get("Text", "")))
     return (f'<li class="hist-item"><div class="hist-top">'
             f'<span class="hist-verdict lv-{lvl}">{icon(ico)}{html.escape(word)}</span>'
             f'<span class="hist-score">{score}</span>'
             f'<time class="hist-time" datetime="{html.escape(raw_time, quote=True)}">{html.escape(when)}</time></div>'
-            f'<div class="hist-text">{html.escape(str(e.get("Text", "")))}</div></li>')
+            f'<div class="hist-text">{text}</div></li>')
 
 
 st.markdown(section_title("table", T["history"]), unsafe_allow_html=True)
@@ -4113,7 +4280,7 @@ if st.session_state.history:
                 unsafe_allow_html=True)
     if len(_entries) > HISTORY_SHOWN:
         st.caption(T["history_more"].format(n=HISTORY_SHOWN, max=MAX_HISTORY_ENTRIES))
-    history_df = pd.DataFrame(st.session_state.history)
+    history_df = pd.DataFrame(st.session_state.history).drop(columns="RiskShown", errors="ignore")
     csv_safe_history_df = history_df.assign(Text=history_df["Text"].apply(sanitize_for_csv))
     with st.container(key="hist_actions", horizontal=True, gap="small"):
         st.download_button(
@@ -4293,11 +4460,11 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
         _lvl = r["risk_class"].removeprefix("risk-")
         _vw, _vs, _, _ = VERDICT_BY_LEVEL[_lvl]
         _adv_key = advice_key(r["prob"], r["threshold"])
-        # same rule as on the page: no action list for a bank code notification
-        _advice = "\n".join([T[_adv_key]] + ([T["code_notification_note"]] if r.get("code_notification") else [
+        # the same steps as on the page
+        _advice = "\n".join([T[_adv_key]] + ([T["code_notification_note"]] if r.get("code_notification") else []) + [
             f"{i}. {T[a]}" for i, a in enumerate(
-                [a for a in advice_actions(_lvl, r["features"], r["input_text"]) if a not in ADVICE_SAYS.get(_adv_key, ())], 1)
-        ]))
+                todo_steps(_lvl, _adv_key, r["features"], r["input_text"], r.get("code_notification")), 1)
+        ])
         report = f"""
 AI Fraud Detector Report
 ========================
@@ -4318,7 +4485,7 @@ Neural network (MLP) probability: {r.get("mlp_prob", 0.0)*100:.0f}%
 Plain average of the base models: {r["raw_prob"]*100:.0f}%
 Model agreement spread:          {(max(_model_probs(r)) - min(_model_probs(r)))*100:.0f} pts
 Rule boost (stacker input):      +{r["boost"]*100:.0f}%
-Final fraud risk (stacked, calibrated): {r["prob"]*100:.0f}%
+Final fraud risk (stacked, calibrated): {risk_score_100(r["prob"])}%
 Verdict (as shown):              {T[_vw]} ({"no clear signs of fraud" if _lvl == "low" else VERDICT_SAID[_lvl]})
 Risk level:                      {r["risk_label"]}
 Decision threshold:              {r["threshold"]}

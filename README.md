@@ -109,6 +109,9 @@ translit.py                   Russian/Kazakh written in Latin letters ("Vasha ka
                                rules and models; English is never converted. Same step in the
                                extension and the phone page (normalize.js) and in the Android app
                                (Translit.kt), golden-file checked.
+message_files.py              Reads uploaded files (a TXT with one message, a CSV with many): UTF-8,
+                               UTF-16, Windows Russian/Kazakh. A file it recognises as unreadable
+                               or too large gives an error (no Streamlit, unit-tested).
 mistakes.py                   One CSV format for "the model was wrong" reports (site, extension,
                                Android) = the team's real-message template.
 fraud_logic.py                Pure detection logic (no Streamlit dependency) — feature
@@ -119,7 +122,8 @@ translations.py                KZ/RU/EN UI strings. Validates at import time tha
                                fails loudly at startup instead of silently as a runtime
                                KeyError the first time a user picks that language.
 fraud_model.py                The 6 base models + stacker, hyperparameters, template grouping,
-                               real-message loaders. Shared by app.py, the evaluation and tests.fraud_eval.py                 Offline evaluation toolkit (dataset loader, metrics, McNemar,
+                               real-message loaders. Shared by app.py, the evaluation and tests.
+fraud_eval.py                 Offline evaluation toolkit (dataset loader, metrics, McNemar,
                               cluster bootstrap, calibration, threshold costs).
 deep_analysis.py              Optional Claude second opinion: injection-hardened prompt,
                               response handling, cooldown (no Streamlit, unit-tested).
@@ -174,7 +178,7 @@ requirements-dev.txt           Adds pytest for running the test suite
 
 ## Getting started
 
-Requires Python 3.9+.
+Requires Python 3.12 (see `runtime.txt`).
 
 ```bash
 pip install -r requirements.txt
