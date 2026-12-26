@@ -129,7 +129,7 @@ deep_analysis.py              Optional Claude second opinion: injection-hardened
                               response handling, cooldown (no Streamlit, unit-tested).
 scripts/run_jury_evaluation.py  Reproduces every number in reports/jury_evaluation/.
 scripts/prepare_external_data.py  Splits the real UCI SMS corpus into train sample / holdout.
-scripts/eval_obfuscation.py   Disguised scams before/after normalization -> reports/obfuscation_<date>/.
+scripts/eval_obfuscation.py   Disguised scams before/after normalization -> reports/obfuscation_2026-12-23/.
 scripts/eval_latin_script.py  Latin-letter copies of the test sets, with/without translit.py
                                -> reports/latin_script/ (copies: scripts/translit_copies.py).
 scripts/eval_calibration.py   Is the risk percentage honest (nested CV)? -> reports/calibration/.
@@ -274,7 +274,7 @@ A self-contained Chrome/Edge extension in [`browser-extension/`](browser-extensi
 
 Scammers write "к0д", mix Latin look-alike letters into Russian words ("зaблoкирoвана"), spell words out ("к о д ы") or insert invisible characters so that filters don't recognise the words. [`text_normalize.py`](text_normalize.py) undoes this before any model reads a message, identically on the site, in the Android app and in the extension (one golden file of 352 texts, 0 differences across Python, Kotlin and JavaScript). Domains are still read from the original text, so a look-alike domain ("kаspi.kz" with a Cyrillic "а") stays flagged, and disguised text is shown to the user as a warning sign of its own.
 
-On the jury's test split, scam messages disguised by a program ([`scripts/eval_obfuscation.py`](scripts/eval_obfuscation.py), run on 23.12.2026; the [October report](reports/obfuscation/REPORT_RU.md) is about the earlier 5-model system; shipped 6-model recipe, trained without the test messages, one split, one seed): Latin look-alikes 67% → 95% caught, invisible characters 78% → 95%, spelled-out words 90% → 94%, fullwidth characters 45% → 95%, all together 65% → 95%. Accuracy on undisguised messages stays 95.0%, with one more false alarm on the test (6 → 7 of 152) and on real SMS (8 → 9 of 2,242). Digits for letters other than 0 ("3" for "з") are deliberately not undone (it would break real numbers) and remain a gap: 87% caught.
+On the jury's test split, scam messages disguised by a program ([`scripts/eval_obfuscation.py`](scripts/eval_obfuscation.py), [report](reports/obfuscation_2026-12-23/REPORT_RU.md) of 23.12.2026; the [October report](reports/obfuscation/REPORT_RU.md) is about the earlier 5-model system; shipped 6-model recipe, trained without the test messages, one split, one seed): Latin look-alikes 67% → 95% caught, invisible characters 78% → 95%, spelled-out words 90% → 94%, fullwidth characters 45% → 95%, all together 65% → 95%. Accuracy on undisguised messages stays 95.0%, with one more false alarm on the test (6 → 7 of 152) and on real SMS (8 → 9 of 2,242). Digits for letters other than 0 ("3" for "з") are deliberately not undone (it would break real numbers) and remain a gap: 87% caught.
 
 ## Russian and Kazakh written in Latin letters
 
