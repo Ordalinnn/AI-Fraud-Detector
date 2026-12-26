@@ -117,13 +117,30 @@ suspicious_zones = [".xyz", ".top", ".click", ".site", ".online", ".live", ".inf
 # Kept separate from suspicious_domain_words above so a *legitimate*
 # bank.kz / kaspi.kz domain isn't itself flagged as suspicious just for
 # containing the brand name.
+#
+# Every address here is trusted as genuine, so a domain the company has given
+# up must come off the list: sberbank.kz did (Sberbank Kazakhstan became
+# Bereke Bank in 2022 and the domain no longer exists), or whoever registers
+# it next would be trusted.
+
+# Other genuine addresses of brands on the list whose name contains or
+# resembles the brand's own, so they used to be reported as fakes of it:
+# address -> the brand people know, which is the one a warning names.
+BRAND_ALIASES = {
+    "qazpost.kz": "kazpost.kz",   # kazpost.kz redirects here
+    "vtb-bank.kz": "vtb.ru",      # VTB Bank Kazakhstan
+    "kaspibank.kz": "kaspi.kz",   # redirects to kaspi.kz
+}
+# The aliases are part of the list (the Android app reads only this list, from
+# rules.json) and come last, so a look-alike is matched to the main brand
+# first.
 KNOWN_BRANDS = [
-    "kaspi.kz", "halykbank.kz", "forte.kz", "sberbank.kz", "sberbank.ru",
+    "kaspi.kz", "halykbank.kz", "forte.kz", "sberbank.ru",
     "tinkoff.ru", "vtb.ru", "egov.kz", "kazpost.kz", "dhl.com",
     "paypal.com", "amazon.com", "apple.com", "google.com", "microsoft.com",
     "instagram.com", "whatsapp.com", "facebook.com", "netflix.com",
     "temu.com", "shein.com", "aliexpress.com",
-]
+] + list(BRAND_ALIASES)
 
 # Cyrillic characters that render visually identical (or near-identical) to
 # a Latin letter in most fonts — the basis of IDN homograph phishing, e.g.
@@ -254,9 +271,9 @@ def brand_impersonation(domain):
     comparison), and single-character typosquats like "kasp1.kz" or
     "paypa1.com" (caught via edit distance against each domain token)."""
     # Checked up front against the RAW (not deconfused) domain, against ALL
-    # brands at once: some brand cores repeat across TLDs (sberbank.kz vs
-    # sberbank.ru), so a per-brand-loop skip would still flag one as
-    # impersonating the other. A homoglyph domain that only equals a brand
+    # brands at once: some genuine addresses contain another one's core
+    # (kaspibank.kz and kaspi.kz), so a per-brand-loop skip would still flag
+    # one as impersonating the other. A homoglyph domain that only equals a brand
     # after deconfusion isn't the real domain — it must NOT be caught here.
     if any(domain == b or domain.endswith("." + b) for b in KNOWN_BRANDS):
         return None
@@ -264,13 +281,13 @@ def brand_impersonation(domain):
     for brand in KNOWN_BRANDS:
         brand_core = brand.split(".")[0]
         if brand_core in normalized:
-            return brand
+            return BRAND_ALIASES.get(brand, brand)
         # Short cores (e.g. "vtb", "dhl") are skipped here — a 1-edit match
         # against a 3-letter word is too likely to be a false positive.
         if len(brand_core) >= 5:
             for token in re.split(r"[^a-z0-9]+", normalized):
                 if len(token) >= 4 and _levenshtein(token, brand_core) == 1:
-                    return brand
+                    return BRAND_ALIASES.get(brand, brand)
     return None
 
 def domain_flags(d):
@@ -459,10 +476,12 @@ def advice_key(prob, threshold=0.5):
     return {"low": "good_advice", "mid": "mid_advice"}.get(level, "bad_advice")
 
 def risk_percent(prob):
-    """The risk percentage as shown to people, e.g. "87": a whole number,
-    never 100 (no model is certain). The browser extension and the phone page
-    format it the same way (detector.js riskPercent), so all show one number."""
-    return str(int(min(99, round(prob * 100))))
+    """The risk percentage as shown to people, e.g. "87": a whole number from
+    1 to 99, because no model is certain: "100%" and "0%" would both read as a
+    guarantee. The one rule for every place that shows a risk; the extension
+    and the phone page (detector.js riskPercent) and the Android app
+    (RiskPercent.kt) follow it, so all show one number."""
+    return str(int(max(1, min(99, round(prob * 100)))))
 
 # =========================
 # REASONS SHOWN TO PEOPLE
@@ -524,6 +543,10 @@ LINK_PATTERN = re.compile(r"https?://[^\s]+|www\.[^\s]+", flags=re.IGNORECASE)
 
 def highlight_text(text):
     """Wrap detected trigger words/links in colored <span> tags for display."""
+    # Markdown ends a line at a bare "\r" too, so two in a row would be a blank
+    # line that closes the surrounding HTML block, and a link after it would
+    # become clickable. Done before matching, so the positions fit this text.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     matches = []
     for pattern, css_class in HIGHLIGHT_PATTERNS:
         if pattern is None:
@@ -725,10 +748,47 @@ _CODE_EN_REQUEST = re.compile(
 _CODE_EN_NEGATED_BEFORE = re.compile(r"(not|n't|never)\s+$")
 _CODE_PHONE = re.compile(r"\+\d[\d\s\-()]{9,}|(^|[^\d])8[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}")
 _CODE_DOMAIN = re.compile(r"(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?![a-z0-9\-])")
+# Banks that moved are listed under both addresses, the old one still redirects:
+# jusan.kz -> alataucitybank.kz, freedombank.kz -> bankffin.kz,
+# homecredit.kz -> home.kz. A domain must equal an entry or be its subdomain,
+# so "home.kz" does not cover "smart-home.kz".
 OFFICIAL_SMS_DOMAINS = KNOWN_BRANDS + [
-    "homebank.kz", "bcc.kz", "jusan.kz", "berekebank.kz", "freedombank.kz", "bankrbk.kz",
-    "altynbank.kz", "homecredit.kz", "1414.kz", "gov.kz",
+    "homebank.kz", "bcc.kz", "jusan.kz", "alataucitybank.kz", "berekebank.kz",
+    "freedombank.kz", "bankffin.kz", "bankrbk.kz", "altynbank.kz",
+    "homecredit.kz", "home.kz", "1414.kz", "gov.kz",
 ]
+# The checks above read the cleaned-up text, where a look-alike address turns
+# into the genuine one ("hоme.kz" with a Cyrillic "о" and "h0me.kz" both become
+# "home.kz") and Cyrillic after an address is not seen as part of it
+# ("kaspi.kz.вход.рф"). So the addresses are also read as they were written.
+_CODE_URL_HOST = re.compile(r"(?:https?://)?([a-z0-9.\-]+)(?::[0-9]+)?(?:[/?#].*)?")
+_CODE_ADDRESS = re.compile(
+    r"[\w\-]+(?:\.[\w\-]+)*\."
+    r"(?:ru|kz|com|net|org|info|xyz|top|site|online|live|icu|click|by|ua|io|me|co"
+    r"|shop|store|app|pro|cc|vip|link|club|space|website|su|xn--[a-z0-9\-]+"
+    r"|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва)(?!\w)"
+)
+_CODE_DOTTED_WORD = re.compile(r"[\w\-]+(?:\.[\w\-]+)+")
+_CODE_NEXT_SENTENCE = re.compile(r"\.[а-яёәғқңөұүһі]+$")  # no space after the full stop
+
+
+def _is_official_sms_domain(d):
+    return any(d == b or d.endswith("." + b) for b in OFFICIAL_SMS_DOMAINS)
+
+
+def _code_addresses_are_official(text, cleaned):
+    """`text` is the ORIGINAL message: every link and address in it leads to an
+    official site, and every address the cleaned text shows was really written
+    that way."""
+    t = text.lower()
+    for url in extract_urls(t):
+        host = _CODE_URL_HOST.fullmatch(url.rstrip(".,;:!?)\"'\u00bb\u201d"))
+        if not host or not _is_official_sms_domain(host.group(1)):
+            return False
+    if not all(_is_official_sms_domain(m.group()) for m in _CODE_ADDRESS.finditer(t)):
+        return False
+    written = {_CODE_NEXT_SENTENCE.sub("", m.group()) for m in _CODE_DOTTED_WORD.finditer(t)}
+    return all(m.group(2) in written for m in _CODE_DOMAIN.finditer(cleaned.lower()))
 
 
 def _code_message_is_plain(text):
@@ -746,8 +806,7 @@ def _code_message_is_plain(text):
             return False
     if _CODE_OTHER_REQUEST.search(t) or _CODE_PHONE.search(t):
         return False
-    return all(any(d == b or d.endswith("." + b) for b in OFFICIAL_SMS_DOMAINS)
-               for d in (m.group(2) for m in _CODE_DOMAIN.finditer(t)))
+    return all(_is_official_sms_domain(m.group(2)) for m in _CODE_DOMAIN.finditer(t))
 
 # Shown risk for a message recognised as a genuine notification. The models
 # read "code / password" as a scam signal (usually correctly), so this caps the
@@ -772,6 +831,7 @@ def is_code_notification(text):
         and not _CODE_REQUEST.search(normalized)
         and not _CODE_EXCEPTION.search(normalized)
         and _code_message_is_plain(normalized)
+        and _code_addresses_are_official(text, normalized)
     )
 
 

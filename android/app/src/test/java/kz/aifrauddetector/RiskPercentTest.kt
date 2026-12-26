@@ -21,14 +21,15 @@ class RiskPercentTest {
     }
 
     @Test
-    fun tiesLowEndAndTheLimitAreTheSites() {
+    fun tiesAndBothLimitsAreTheSites() {
         for (row in JsonReader.list(Golden.ensemble["pct_probe"])) {
             val (p, want) = JsonReader.list(row)
             assertEquals("$p", want, riskPercent(p as Double).toString())
         }
-        assertEquals(0, riskPercent(0.0))
-        assertEquals(0, riskPercent(0.005)) // half goes to the even number, as in Python
-        assertEquals(2, riskPercent(0.015))
+        assertEquals(1, riskPercent(0.0)) // never 0: that would read as a guarantee
+        assertEquals(1, riskPercent(0.005))
+        assertEquals(2, riskPercent(0.015)) // half goes to the even number, as in Python
+        assertEquals(2, riskPercent(0.025))
         assertEquals(99, riskPercent(0.995))
         assertEquals(99, riskPercent(1.0))
     }

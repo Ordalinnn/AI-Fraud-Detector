@@ -201,7 +201,7 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
         val low = simpleLower(t) // Python's re.IGNORECASE compares simple lower case
         return CODE_WORD.containsMatchIn(low) && CODE_DIGITS.containsMatchIn(t) &&
             CODE_DO_NOT_SHARE.containsMatchIn(low) && !CODE_REQUEST.containsMatchIn(low) &&
-            !CODE_EXCEPTION.containsMatchIn(low) && codeMessageIsPlain(t)
+            !CODE_EXCEPTION.containsMatchIn(low) && codeMessageIsPlain(t) && codeAddressesAreOfficial(text, t)
     }
 
     private fun codeMessageIsPlain(text: String): Boolean {
@@ -218,9 +218,24 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
             if (!CODE_EN_NEGATED_BEFORE.containsMatchIn(t.substring(0, m.groups[2]!!.range.first))) return false
         }
         if (CODE_OTHER_REQUEST.containsMatchIn(t) || CODE_PHONE.containsMatchIn(t)) return false
-        return CODE_DOMAIN.findAll(t).map { it.groups[2]!!.value }.all { d ->
-            officialSmsDomains.any { d == it || d.endsWith(".$it") }
+        return CODE_DOMAIN.findAll(t).all { isOfficialSmsDomain(it.groups[2]!!.value) }
+    }
+
+    private fun isOfficialSmsDomain(d: String): Boolean = officialSmsDomains.any { d == it || d.endsWith(".$it") }
+
+    /** [text] is the ORIGINAL message: every link and address in it leads to
+     *  an official site, and every address the cleaned text shows was really
+     *  written that way (fraud_logic._code_addresses_are_official): "hоme.kz"
+     *  with a Cyrillic "о" and "h0me.kz" are "home.kz" only after cleaning. */
+    private fun codeAddressesAreOfficial(text: String, cleaned: String): Boolean {
+        val t = text.lowercase()
+        for (url in extractUrls(t)) {
+            val host = CODE_URL_HOST.matchEntire(url.trimEnd { it in ".,;:!?)\"'\u00bb\u201d" }) ?: return false
+            if (!isOfficialSmsDomain(host.groupValues[1])) return false
         }
+        if (!CODE_ADDRESS.findAll(t).all { isOfficialSmsDomain(it.value) }) return false
+        val written = CODE_DOTTED_WORD.findAll(t).map { it.value.replace(CODE_NEXT_SENTENCE, "") }.toSet()
+        return CODE_DOMAIN.findAll(cleaned.lowercase()).all { it.groups[2]!!.value in written }
     }
 
     // ---------- warning language ----------
@@ -298,6 +313,15 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
             "\\+[$D][$D$S\\-()]{9,}|(^|[^$D])8[$S\\-()]*[$D]{3}[$S\\-()]*[$D]{3}[$S\\-()]*[$D]{2}[$S\\-()]*[$D]{2}"
         )
         private val CODE_DOMAIN = Regex("(^|[^a-z0-9@.\\-])((?:[a-z0-9\\-]+\\.)+[a-z]{2,})(?![a-z0-9\\-])")
+        private val CODE_URL_HOST = Regex("(?:https?://)?([a-z0-9.\\-]+)(?::[0-9]+)?(?:[/?#].*)?")
+        private val CODE_ADDRESS = Regex(
+            "[$W\\-]+(?:\\.[$W\\-]+)*\\." +
+                "(?:ru|kz|com|net|org|info|xyz|top|site|online|live|icu|click|by|ua|io|me|co" +
+                "|shop|store|app|pro|cc|vip|link|club|space|website|su|xn--[a-z0-9\\-]+" +
+                "|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва)$B1"
+        )
+        private val CODE_DOTTED_WORD = Regex("[$W\\-]+(?:\\.[$W\\-]+)+")
+        private val CODE_NEXT_SENTENCE = Regex("\\.[а-яёәғқңөұүһі]+$") // no space after the full stop
 
         private val WARN_MARKER = Regex(
             "мошенни|алаяқ|аферист|предупрежда|напомина|ескерт|бдительн|сақ[$S]+болыңыз|осторожн|scam|fraudster|warn"

@@ -15,13 +15,18 @@ Each test runs from an isolated tmp_path working directory (via the
 isolated_cwd fixture) so the session_data/ and feedback.json files these
 tests create never touch the real project directory.
 """
+import ast
+import html
 import json
+import re
 import tomllib
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import fraud_logic
 from translations import LANG_OPTIONS, get_translations
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -155,9 +160,7 @@ def test_txt_upload_over_max_chars_is_truncated_with_warning(isolated_cwd):
     assert not at.exception, at.exception
 
     at.file_uploader(key="txt_file_uploader").set_value(("big.txt", big_text.encode("utf-8"), "text/plain"))
-    # The uploader lives inside st.form, and newer Streamlit (>=1.6x) only
-    # commits a form widget's value on submit, so the truncation warning is
-    # checked after submitting rather than after a bare rerun.
+    # The warning stands under the verdict, so it is checked after submitting.
     submit = [b for b in at.button if "analysis_form" in b.key][0]
     submit.click().run()
     assert not at.exception, at.exception
@@ -469,9 +472,9 @@ def test_threshold_is_a_percentage_in_every_language(isolated_cwd):
 
 
 def test_actions_are_numbered_only_when_there_are_several(isolated_cwd):
-    # The red advice already says most actions. The one that was left stood
-    # there as "1" without a "2", and the cut to four actions was made before
-    # the repeated ones were taken out, so a fifth one could get lost.
+    # Under a low risk the advice already says all but one step, and that one
+    # stood there as "1" without a "2". Under a high risk "already shared a
+    # code or sent money?" comes last, so there are always several.
     at = AppTest.from_file(APP_PATH, default_timeout=90)
     at.run()
     T = get_translations(at.session_state["lang"])
@@ -479,13 +482,17 @@ def test_actions_are_numbered_only_when_there_are_several(isolated_cwd):
     _submit_message(at, "Здравствуйте, это служба безопасности банка. Срочно назовите код из SMS, "
                         "чтобы отменить перевод, или откройте http://kaspi-login.xyz")
     assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
-    assert f'<ol class="todo-list todo-one"><li>{T["act_pause"]}</li></ol>' in _html(at)
+    page = _html(at)
+    assert f'<ol class="todo-list"><li>{T["act_code"]}</li><li>{T["act_pause"]}</li><li>{T["act_already"]}</li></ol>' in page
+    assert 'class="todo-list todo-one"' not in page
 
     _submit_message(at, "Мама, я попал в аварию, срочно переведи деньги на карту, никому не говори")
     assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
-    page = _html(at)
-    assert f'<ol class="todo-list"><li>{T["act_relative"]}</li><li>{T["act_pause"]}</li></ol>' in page
-    assert 'class="todo-list todo-one"' not in page
+    assert f'<ol class="todo-list"><li>{T["act_relative"]}</li><li>{T["act_pause"]}</li><li>{T["act_already"]}</li></ol>' in _html(at)
+
+    _submit_message(at, "Привет, купи хлеб")
+    assert at.session_state["last_result"]["risk_class"] == "risk-low"
+    assert f'<ol class="todo-list todo-one"><li>{T["act_safe_never"]}</li></ol>' in _html(at)
 
 
 def test_page_style_does_not_wait_for_the_network():
@@ -502,3 +509,318 @@ def test_page_style_does_not_wait_for_the_network():
     assert name == "Golos Text"
     assert address.endswith("&display=swap")
     assert '--font: "Golos Text", "Source Sans",' in css  # Source Sans is served by Streamlit itself
+
+
+# ---------------------------------------------------------------------------
+# UI/UX audit fixes (23.12.2026)
+# ---------------------------------------------------------------------------
+def _from_app(*names, **extra):
+    """The named top-level functions/constants of app.py, without running the
+    page (importing app.py would start Streamlit and load the models)."""
+    tree = ast.parse(Path(APP_PATH).read_text(encoding="utf-8"))
+    ns = {"re": re, "html": html, "pd": pd, **extra}
+    for node in tree.body:
+        defined = [node.name] if isinstance(node, ast.FunctionDef) else \
+            [t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign) else []
+        if any(n in names for n in defined):
+            exec(compile(ast.Module([node], []), APP_PATH, "exec"), ns)
+    return ns
+
+
+def _advice_ns():
+    return _from_app("_BANK_RE", "_RELATIVE_RE", "ADVICE_SAYS", "advice_actions", "todo_steps")
+
+
+def _card(at):
+    return next((m.value for m in at.markdown if 'id="fraud-result"' in m.value), None)
+
+
+def _history_html(at):
+    return next(m.value for m in at.markdown if 'class="hist-list"' in m.value)
+
+
+SCAM = "Срочно! Ваша карта заблокирована, отправьте код из SMS http://secure-login.xyz"
+
+
+@pytest.mark.parametrize("text", [
+    "Апа, бұл мен, телефонымды жоғалтып алдым", "Апашым, ақша аударшы", "анашым қалайсың", "Әке, шұғыл", "әкем",
+    "Аға сәлем", "көке", "тәтем", "інім", "қарындас", "ұлым", "Қызым", "балам", "Мама, это я", "сынок", "Mum, it's me",
+])
+def test_messages_from_relatives_are_recognised(text):
+    assert _advice_ns()["_RELATIVE_RE"].search(text)
+
+
+@pytest.mark.parametrize("text", [
+    "апартаменты посуточно", "анализ готов", "аналог", "агент банка", "анапа", "агахан", "season", "балаларға", "тәтті",
+])
+def test_words_that_only_look_like_relatives_are_not(text):
+    assert not _advice_ns()["_RELATIVE_RE"].search(text)
+
+
+def test_todo_steps_show_what_the_advice_does_not_say():
+    steps = _advice_ns()["todo_steps"]
+    everything = dict.fromkeys(("has_link", "secret_count", "money_count", "reward_count", "urgent_count"), 1)
+    for level in ("high", "critical"):
+        full = steps(level, "bad_advice", everything, "Мама, карта")
+        assert full == ["act_code", "act_relative", "act_reward", "act_pause", "act_already"]
+        assert steps(level, "bad_advice", {}, "") == ["act_block", "act_verify", "act_already"]
+        assert steps(level, "bad_advice", everything, "", code_notification=True) == ["act_already"]
+    mid = steps("mid", "mid_advice", {"secret_count": 1}, "")
+    assert mid == ["act_code", "act_pause"]
+    assert steps("low", "good_advice", {}, "") == ["act_safe_never"]
+
+
+def test_risk_shown_to_people_is_never_0_or_100():
+    score = _from_app("risk_score_100", risk_percent=fraud_logic.risk_percent)["risk_score_100"]
+    assert [score(p) for p in (0.0, 0.004, 0.594, 0.5947, 0.999, 1.0)] == [1, 1, 59, 59, 99, 99]
+
+
+def test_text_from_a_file_is_plain_inside_markdown():
+    plain = _from_app("one_line", "inert_links", "plain_text")["plain_text"]
+    shown = plain("Ваша карта\n\n# http://evil.xyz www.evil.xyz a@evil.xyz <b>![x](y)</b>", 200)
+    assert "\n" not in shown
+    visible = re.sub(r"\\(.)", r"\1", shown)
+    for live in ("http://", "www.", "a@"):  # the invisible joiner breaks the automatic links
+        assert live not in visible
+    assert "\\<b\\>\\!\\[x\\]\\(y\\)" in shown.replace("\u2060", "")
+    assert len(plain("слово " * 50, 40)) <= 41
+    assert plain("text") == "text"
+
+
+def test_links_in_the_deep_analysis_are_inert_but_formatting_stays():
+    inert = _from_app("inert_links")["inert_links"]
+    shown = inert("**Опасно**\n\n- [вход](http://evil.xyz) ![x](https://evil.xyz/a.png)\n"
+                  "- <http://evil.xyz> www.evil.xyz a@evil.xyz http\\://evil.xyz http&#58;//evil.xyz\n\n[1]: http://evil.xyz")
+    for live in ("](", "]:", "<h", "http:", "https:", "http\\:", "www.", "a@", "&#"):
+        assert live not in shown, live
+    assert shown.startswith("**Опасно**\n\n- [вход]")
+    assert inert("## Итог\n1. *Не* переводите `деньги`: риск 97%") == "## Итог\n1. *Не* переводите `деньги`: риск 97%"
+
+
+def test_history_text_stays_one_line_of_plain_html(isolated_cwd):
+    # Entries saved by an older build must be safe too, and still display.
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.session_state["history"] = [
+        {"Time": "2026-01-01 00:00:00", "Risk %": 0.2, "Level": "x", "Verdict": "x", "Features": 0,
+         "Text": "Срочно!\n\n[тут](http://evil.xyz)\r\r# <b>заголовок</b>"},
+    ]
+    at.run()
+    assert not at.exception, at.exception
+    shown = _history_html(at)
+    assert "\n" not in shown and "\r" not in shown
+    assert "Срочно! [тут](http://evil.xyz) # &lt;b&gt;заголовок&lt;/b&gt;" in shown
+    assert ">1%<" in shown
+
+
+def test_card_and_history_show_the_same_number_and_the_checked_text(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    _submit_message(at, SCAM + "\n\n<b>" + "x" * 100)
+    assert not at.exception, at.exception
+    T = get_translations(at.session_state["lang"])
+    card = _card(at)
+    number = re.search(r"(\d+)%", card).group(1)
+    assert f">{number}%<" in _history_html(at)
+    assert "\n" not in card and "<b>" not in card
+    checked = T["verdict_checked"].format(text=html.escape(SCAM[:60].rstrip() + "…"))
+    assert checked in card and card.index(T["verdict_danger"]) < card.index(checked)  # the verdict is read first
+    assert "act_already" in T and any(T["act_already"] in m.value for m in at.markdown)
+    # a score that rounds differently when it is rounded twice (59.47 -> 59.5 -> 60)
+    at.session_state["history"] = [{**at.session_state["history"][-1], "Risk %": 59.5, "RiskShown": 59}]
+    at.run()
+    assert ">59%<" in _history_html(at)
+
+
+def test_another_text_in_the_box_drops_the_old_verdict(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    T = get_translations(at.session_state["lang"])
+
+    _submit_message(at, SCAM)
+    assert _card(at)
+    at.button(key="example_safe").click().run()
+    assert "last_result" not in at.session_state and _card(at) is None
+
+    _submit_message(at, SCAM)
+    at.selectbox(key="demo_select").set_value("Safe Message").run()
+    assert "last_result" not in at.session_state and _card(at) is None
+
+    _submit_message(at, SCAM)
+    _submit_message(at, "   ")
+    assert not at.exception, at.exception
+    assert "last_result" not in at.session_state and _card(at) is None
+    assert [w.value for w in at.warning] == [T["no_text"]]
+
+
+def test_too_long_text_is_cut_on_the_server_with_a_warning(isolated_cwd):
+    # max_chars made the browser ignore the paste and check the old message.
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    assert not at.text_area(key="main_input_text").max_chars
+    _submit_message(at, "я" * 8500)
+    assert not at.exception, at.exception
+    T = get_translations(at.session_state["lang"])
+    warning = T["text_truncated"].format(max_chars=8000)
+    assert len(at.session_state["last_result"]["input_text"]) == 8000
+    assert warning in [w.value for w in at.warning]
+    at.run()  # still there next to the verdict after another interaction
+    assert _card(at) and warning in [w.value for w in at.warning]
+
+
+def _batch(at, name, data, column="text"):
+    at.file_uploader(key="batch_file_uploader").set_value((name, data, "text/csv"))
+    at.text_input(key="batch_column_input").set_value(column)
+    [b for b in at.button if b.key and "batch_form" in b.key][0].click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+def test_batch_results_stay_and_follow_the_language(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    assert any("500" in c.value for c in at.caption)
+    _batch(at, "a.csv", f"text\n{SCAM.replace(',', '')}\nПривет купи хлеб\n".encode("utf-8"))
+    assert len(at.dataframe[0].value) == 2
+    assert any('id="batch-results"' in m.value for m in at.markdown)
+
+    at.radio(key="lang_selector").set_value("🇬🇧 EN").run()
+    assert not at.exception, at.exception
+    T = get_translations("🇬🇧 EN")
+    table = at.dataframe[0].value
+    assert list(table[T["col_verdict"]])[0] == T["short_danger"]
+    assert table[T["col_risk"]].between(1, 99).all()
+
+    at.file_uploader(key="batch_file_uploader").set_value(("b.csv", b"text\nhello\n", "text/csv")).run()
+    assert "batch_result" not in at.session_state
+
+    _batch(at, "b.csv", b"text\nhello\n")
+    assert "batch_result" in at.session_state
+    at.selectbox(key="mode_select").set_value("sms").run()
+    assert "batch_result" not in at.session_state
+
+
+def test_batch_reads_a_windows_file_and_never_links_its_header(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    _batch(at, "excel.csv", "text;n\nПривет, купи хлеб;1\n".encode("cp1251"))
+    assert "Привет, купи хлеб" in at.dataframe[0].value.to_string()
+
+    _batch(at, "nohdr.csv", "Карта заблокирована http://evil.xyz\nПривет\n".encode("utf-8"))
+    shown = [w.value for w in at.warning]
+    assert len(shown) == 1 and "Карта заблокирована" in shown[0]
+    assert "http://" not in re.sub(r"\\(.)", r"\1", shown[0])
+    assert "batch_result" not in at.session_state
+
+
+def test_unreadable_txt_file_gives_no_verdict(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    T = get_translations(at.session_state["lang"])
+    at.selectbox(key="mode_select").set_value("file").run()
+
+    def check(data):
+        at.file_uploader(key="txt_file_uploader").set_value(("m.txt", data, "text/plain"))
+        [b for b in at.button if b.key and "analysis_form" in b.key][0].click().run()
+        assert not at.exception, at.exception
+
+    check(SCAM.encode("cp1251"))
+    assert at.session_state["last_result"]["input_text"] == SCAM
+    check(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x02\x00\x00\x00\x02\x00" + bytes(range(256)) * 4)
+    assert [e.value for e in at.error] == [T["file_unreadable"]]
+    assert "last_result" not in at.session_state and _card(at) is None
+    assert not at.success and not at.warning
+
+    # The error says to paste the text into the box: the box is there, empty,
+    # and what is pasted is checked although the file is still attached.
+    assert at.text_area(key="main_input_text").value == ""
+    _submit_message(at, "Привет, купи хлеб")
+    assert at.session_state["last_result"]["input_text"] == "Привет, купи хлеб"
+    assert T["file_unreadable"] not in [e.value for e in at.error]
+
+    check(b"  \n")  # an empty file: nothing was "uploaded successfully"
+    assert [w.value for w in at.warning] == [T["no_text"]]
+    assert "last_result" not in at.session_state and not at.success and not at.error
+
+
+def test_cut_notice_for_a_link_and_a_file_stays_with_the_verdict(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.query_params["text"] = "я" * 8500  # the phone's share menu; checked at once
+    at.run()
+    assert not at.exception, at.exception
+    T = get_translations(at.session_state["lang"])
+    assert len(at.session_state["last_result"]["input_text"]) == 8000
+    assert [w.value for w in at.warning] == [T["text_truncated"].format(max_chars=8000)]
+
+    at.selectbox(key="mode_select").set_value("file").run()
+    at.file_uploader(key="txt_file_uploader").set_value(("big.txt", ("ж" * 8500).encode("utf-8"), "text/plain"))
+    [b for b in at.button if b.key and "analysis_form" in b.key][0].click().run()
+    assert at.session_state["last_result"]["input_text"] == "ж" * 8000
+    notice = [T["file_truncated"].format(max_chars=8000)]
+    assert [w.value for w in at.warning] == notice  # once, not twice
+    at.selectbox(key="mode_select").set_value("sms").run()
+    assert not at.exception, at.exception
+    assert _card(at) and [w.value for w in at.warning] == notice
+
+
+def test_examples_are_hidden_while_a_readable_file_is_attached(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("file").run()
+
+    def examples():
+        return [b.key for b in at.button if b.key and b.key.startswith("example_")] + \
+               [s.key for s in at.selectbox if s.key == "demo_select"]
+
+    def attach(data):
+        at.file_uploader(key="txt_file_uploader").set_value(("m.txt", data, "text/plain"))
+        [b for b in at.button if b.key and "analysis_form" in b.key][0].click().run()
+        assert not at.exception, at.exception
+
+    assert len(examples()) == 4
+    # Already when the file is attached, before the check.
+    at.file_uploader(key="txt_file_uploader").set_value(("m.txt", "Привет".encode("utf-8"), "text/plain")).run()
+    assert examples() == [] and not _card(at)
+    attach(SCAM.encode("utf-8"))
+    assert examples() == [] and _card(at)
+    attach(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(256)) * 4)  # not text: the box is there to fill
+    assert len(examples()) == 4
+    attach(SCAM.encode("utf-8"))
+    at.selectbox(key="mode_select").set_value("sms").run()
+    assert not at.exception, at.exception
+    assert len(examples()) == 4
+
+
+def test_batch_uses_the_chosen_column_and_names_it_with_the_results(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    data = "from,note,n\nБанк,Срочно, отправьте код,1\nМама,Купи хлеб,2\n".encode("utf-8")
+    _batch(at, "a.csv", data, column=" note ")
+    assert list(at.dataframe[0].value.iloc[:, -1]) == ["Срочно, отправьте код", "Купи хлеб"]
+
+    # The name typed next reaches the page only with the button, so the results
+    # say which column they are for.
+    label = get_translations(at.session_state["lang"])["batch_column"]
+    assert f"{label}: note" in [c.value for c in at.caption]
+    _batch(at, "a.csv", data, column="from")
+    assert f"{label}: from" in [c.value for c in at.caption]
+    # The loose piece goes to the chosen column, not to the one with the
+    # longest cells, which would be taken without a choice.
+    assert list(at.dataframe[0].value.iloc[:, -1]) == ["Банк,Срочно, отправьте код", "Мама"]
+    _batch(at, "a.csv", data, column="other")
+    assert "batch_result" not in at.session_state and not at.dataframe
+
+
+def test_batch_says_when_a_message_was_cut(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    notice = get_translations(at.session_state["lang"])["batch_cells_truncated"].format(max_chars=8000)
+    _batch(at, "long.csv", f"text\n{'я' * 8001}\nПривет\n".encode("utf-8"))
+    assert [w.value for w in at.warning] == [notice]
+    at.run()
+    assert [w.value for w in at.warning] == [notice]
+    _batch(at, "short.csv", f"text\n{'я' * 8000}\nПривет\n".encode("utf-8"))
+    assert not at.warning and len(at.dataframe[0].value) == 2

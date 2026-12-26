@@ -41,7 +41,7 @@ def make_row(text: str, predicted_fraud: bool, prob: float, source: str, today: 
     """`said`: the verdict word the person saw ("safe" / "caution" / "fraud");
     defaults to the threshold decision. The site passes it so a "caution"
     card is never reported as "model said safe". The percentage is the one the
-    person saw too (fraud_logic.risk_percent, at most 99)."""
+    person saw too (fraud_logic.risk_percent)."""
     t = str(text or "").strip()[:MAX_TEXT]
     return {
         "text": t,

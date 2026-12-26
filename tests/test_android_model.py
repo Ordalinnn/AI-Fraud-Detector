@@ -52,7 +52,7 @@ def test_every_percentage_in_the_app_goes_through_one_rule():
     (they once showed 100 % where the site says 99 %)."""
     code = {p.name: p.read_text(encoding="utf-8") for p in (APP / "java").rglob("*.kt")}
     rule = code.pop("RiskPercent.kt")
-    assert "fun riskPercent(probability: Double): Int = minOf(99, Math.rint(probability * 100).toInt())" in rule
+    assert "fun riskPercent(probability: Double): Int = Math.rint(probability * 100).toInt().coerceIn(1, 99)" in rule
     rest = "\n".join(code.values())
     assert not re.findall(r".*(?:\* *100(?:\.0)?\b|Math\.round|roundTo(?:Int|Long)).*", rest)
 

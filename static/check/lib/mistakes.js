@@ -27,13 +27,13 @@
   }
 
   // The percentage the person saw: same rule as riskPercent() in detector.js
-  // (round half to even, never above 99). Written out here because this file
+  // (round half to even, from 1 to 99). Written out here because this file
   // loads before detector.js.
   function shownPercent(prob) {
     const x = prob * 100;
     let n = Math.round(x);
     if (x - Math.floor(x) === 0.5 && n % 2) n -= 1;
-    return Math.min(99, n);
+    return Math.max(1, Math.min(99, n));
   }
 
   // `predictedFraud`: what the model said; the report means "the opposite is

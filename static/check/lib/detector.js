@@ -23,6 +23,16 @@ const isDisguisedText = (typeof self !== "undefined" && self.isDisguised)
 const detransliterate = (typeof self !== "undefined" && self.detransliterate)
   || (typeof require === "function" ? require("./normalize.js").detransliterate : (t) => t);
 
+// Other genuine addresses of brands in knownBrands whose name contains or
+// resembles the brand's own, so they used to be reported as fakes of it:
+// address -> the brand people know, which is the one a warning names.
+// Mirrors fraud_logic.BRAND_ALIASES.
+const BRAND_ALIASES = {
+  "qazpost.kz": "kazpost.kz",  // kazpost.kz redirects here
+  "vtb-bank.kz": "vtb.ru",     // VTB Bank Kazakhstan
+  "kaspibank.kz": "kaspi.kz"   // redirects to kaspi.kz
+};
+
 const WORD_LISTS = {
   urgent: [
     "срочно", "шұғыл", "быстро", "немедленно", "қазір", "тез",
@@ -92,12 +102,16 @@ const WORD_LISTS = {
     "security", "update", "auth", "free", "check", "registry"
   ],
   suspiciousZones: [".xyz", ".top", ".click", ".site", ".online", ".live", ".info", ".icu"],
+  // Every address here is trusted as genuine, so a domain the company has
+  // given up must come off the list (sberbank.kz did). The aliases come last,
+  // so a look-alike is matched to the main brand first.
   knownBrands: [
-    "kaspi.kz", "halykbank.kz", "forte.kz", "sberbank.kz", "sberbank.ru",
+    "kaspi.kz", "halykbank.kz", "forte.kz", "sberbank.ru",
     "tinkoff.ru", "vtb.ru", "egov.kz", "kazpost.kz", "dhl.com",
     "paypal.com", "amazon.com", "apple.com", "google.com", "microsoft.com",
     "instagram.com", "whatsapp.com", "facebook.com", "netflix.com",
-    "temu.com", "shein.com", "aliexpress.com"
+    "temu.com", "shein.com", "aliexpress.com",
+    ...Object.keys(BRAND_ALIASES)
   ]
 };
 
@@ -266,20 +280,20 @@ function brandImpersonation(domain) {
   // "paypa1.com" (caught via edit distance against each domain token).
   //
   // Checked up front against the RAW (not deconfused) domain, against ALL
-  // brands at once: some brand cores repeat across TLDs (sberbank.kz vs
-  // sberbank.ru), so a per-brand-loop skip would still flag one as
-  // impersonating the other. A homoglyph domain that only equals a brand
+  // brands at once: some genuine addresses contain another one's core
+  // (kaspibank.kz and kaspi.kz), so a per-brand-loop skip would still flag
+  // one as impersonating the other. A homoglyph domain that only equals a brand
   // after deconfusion isn't the real domain — it must NOT be caught here.
   if (WORD_LISTS.knownBrands.some((b) => domain === b || domain.endsWith("." + b))) return null;
   const normalized = deconfuse(domain);
   for (const brand of WORD_LISTS.knownBrands) {
     const brandCore = brand.split(".")[0];
-    if (normalized.includes(brandCore)) return brand;
+    if (normalized.includes(brandCore)) return BRAND_ALIASES[brand] || brand;
     // Short cores (e.g. "vtb", "dhl") are skipped — a 1-edit match against
     // a 3-letter word is too likely to be a false positive.
     if (brandCore.length >= 5) {
       for (const token of normalized.split(/[^a-z0-9]+/)) {
-        if (token.length >= 4 && levenshtein(token, brandCore) === 1) return brand;
+        if (token.length >= 4 && levenshtein(token, brandCore) === 1) return BRAND_ALIASES[brand] || brand;
       }
     }
   }
@@ -504,7 +518,48 @@ const CODE_EN_REQUEST = /(^|[^a-z])(reply|send it|tell it|give it|read it|forwar
 const CODE_EN_NEGATED_BEFORE = /(not|n't|never)\s+$/u;
 const CODE_PHONE = /\+\d[\d\s\-()]{9,}|(^|[^\d])8[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}/u;
 const CODE_DOMAIN = /(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?![a-z0-9\-])/gu;
-const OFFICIAL_SMS_DOMAINS = WORD_LISTS.knownBrands.concat(["homebank.kz", "bcc.kz", "jusan.kz", "berekebank.kz", "freedombank.kz", "bankrbk.kz", "altynbank.kz", "homecredit.kz", "1414.kz", "gov.kz"]);
+// Banks that moved are listed under both addresses, the old one still
+// redirects (see fraud_logic.OFFICIAL_SMS_DOMAINS).
+const OFFICIAL_SMS_DOMAINS = WORD_LISTS.knownBrands.concat([
+  "homebank.kz", "bcc.kz", "jusan.kz", "alataucitybank.kz", "berekebank.kz",
+  "freedombank.kz", "bankffin.kz", "bankrbk.kz", "altynbank.kz",
+  "homecredit.kz", "home.kz", "1414.kz", "gov.kz"
+]);
+// Mirrors fraud_logic._code_addresses_are_official(): the checks above read
+// the cleaned-up text, where a look-alike address turns into the genuine one
+// ("hоme.kz" with a Cyrillic "о" and "h0me.kz" both become "home.kz") and
+// Cyrillic after an address is not seen as part of it ("kaspi.kz.вход.рф").
+// So the addresses are also read as they were written.
+const CODE_URL_HOST = /^(?:https?:\/\/)?([a-z0-9.\-]+)(?::[0-9]+)?(?:[/?#].*)?$/u;
+const CODE_ADDRESS = new RegExp(
+  "[" + PY_WORD + "\\-]+(?:\\.[" + PY_WORD + "\\-]+)*\\."
+  + "(?:ru|kz|com|net|org|info|xyz|top|site|online|live|icu|click|by|ua|io|me|co"
+  + "|shop|store|app|pro|cc|vip|link|club|space|website|su|xn--[a-z0-9\\-]+"
+  + "|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва)(?![" + PY_WORD + "])",
+  "gu"
+);
+const CODE_DOTTED_WORD = new RegExp("[" + PY_WORD + "\\-]+(?:\\.[" + PY_WORD + "\\-]+)+", "gu");
+const CODE_NEXT_SENTENCE = /\.[а-яёәғқңөұүһі]+$/u;  // no space after the full stop
+
+function isOfficialSmsDomain(d) {
+  return OFFICIAL_SMS_DOMAINS.some((b) => d === b || d.endsWith("." + b));
+}
+
+// `text` is the ORIGINAL message: every link and address in it leads to an
+// official site, and every address the cleaned text shows was really written
+// that way.
+function codeAddressesAreOfficial(text, cleaned) {
+  const t = text.toLowerCase();
+  for (const url of extractUrls(t)) {
+    const host = CODE_URL_HOST.exec(url.replace(/[.,;:!?)"'\u00bb\u201d]+$/, ""));
+    if (!host || !isOfficialSmsDomain(host[1])) return false;
+  }
+  for (const m of t.matchAll(CODE_ADDRESS)) if (!isOfficialSmsDomain(m[0])) return false;
+  const written = new Set();
+  for (const m of t.matchAll(CODE_DOTTED_WORD)) written.add(m[0].replace(CODE_NEXT_SENTENCE, ""));
+  for (const m of cleaned.toLowerCase().matchAll(CODE_DOMAIN)) if (!written.has(m[2])) return false;
+  return true;
+}
 
 function codeMessageIsPlain(text) {
   const t = text.toLowerCase().replace(/ё/g, "е");
@@ -520,16 +575,17 @@ function codeMessageIsPlain(text) {
   }
   if (CODE_OTHER_REQUEST.test(t) || CODE_PHONE.test(t)) return false;
   for (const m of t.matchAll(CODE_DOMAIN)) {
-    const d = m[2];
-    if (!OFFICIAL_SMS_DOMAINS.some((b) => d === b || d.endsWith("." + b))) return false;
+    if (!isOfficialSmsDomain(m[2])) return false;
   }
   return true;
 }
 
 function isCodeNotification(text) {
-  const t = detransliterate(normalizeForRules(String(text == null ? "" : text)));
+  const original = String(text == null ? "" : text);
+  const t = detransliterate(normalizeForRules(original));
   return CODE_WORD.test(t) && CODE_DIGITS.test(t) && CODE_DO_NOT_SHARE.test(t)
-    && !CODE_REQUEST.test(t) && !CODE_EXCEPTION.test(t) && codeMessageIsPlain(t);
+    && !CODE_REQUEST.test(t) && !CODE_EXCEPTION.test(t) && codeMessageIsPlain(t)
+    && codeAddressesAreOfficial(original, t);
 }
 
 // Mirrors fraud_logic.has_warning_language(): the message names fraud and
@@ -611,13 +667,13 @@ function adviceKeyFor(levelKey) {
 }
 
 // The risk percentage as text, exactly as the site shows it
-// (fraud_logic.risk_percent: a whole number, Python's round-half-even, never
-// 100 - no model is certain).
+// (fraud_logic.risk_percent: a whole number, Python's round-half-even, from 1
+// to 99 - no model is certain, and "0%" would read as a guarantee).
 function riskPercent(prob) {
   const x = prob * 100;
   let n = Math.round(x);
   if (x - Math.floor(x) === 0.5 && n % 2) n -= 1;
-  return String(Math.min(99, n));
+  return String(Math.max(1, Math.min(99, n)));
 }
 
 // `scorer` (optional): the site's full model (ensemble.js), so the

@@ -25,7 +25,7 @@ def test_row_has_corrected_label_and_template_columns():
 
 
 def test_the_percentage_is_the_one_shown_on_the_page():
-    for prob, shown in ((0.99998, 99), (1.0, 99), (0.995, 99), (0.005, 0), (0.0, 0), (None, 0)):
+    for prob, shown in ((0.99998, 99), (1.0, 99), (0.995, 99), (0.005, 1), (0.0, 1), (None, 1)):
         assert mistakes.make_row("a", True, prob, "site")["source"] == f"site: model said fraud {shown}%"
 
 

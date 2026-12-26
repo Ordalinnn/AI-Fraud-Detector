@@ -147,7 +147,7 @@ def main():
         "x": feats.to_numpy().tolist(),
         "scores": {k: [float(v) for v in s[k]] for k in fm.STACK_INPUTS + ["final"]},
         "pct": [risk_percent(float(v)) for v in s["final"]],
-        # rounding ties and the 99 cap, where JavaScript's toFixed differs
+        # rounding ties, where JavaScript rounds differently, and both limits
         "pct_probe": [[p, risk_percent(p)] for p in PCT_PROBES],
     }
     GOLDEN_PATH.write_text(json.dumps(golden, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")

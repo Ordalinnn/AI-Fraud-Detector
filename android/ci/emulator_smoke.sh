@@ -53,7 +53,8 @@ LATIN="Vasha karta zablokirovana, srochno soobshchite kod iz SMS"
 adb emu sms send 7005550101 "$LATIN"
 for i in $(seq 1 30); do
   adb shell dumpsys notification --noredact > "$OUT/now.txt"
-  [ "$(ours_in "$OUT/now.txt")" -ge 2 ] && break
+  seen=$(ours_in "$OUT/now.txt")
+  [ "$seen" -ge 2 ] && break
   sleep 1
 done
 rm -f "$OUT/now.txt"
@@ -63,10 +64,27 @@ sleep 3
 adb exec-out screencap -p > "$OUT/2_notifications.png"
 adb shell cmd statusbar collapse
 
-adb shell dumpsys notification --noredact > "$OUT/notifications.txt"
+# Once this dump had none of our warnings, seconds after the loop above and the
+# screenshot had shown them. Why is not known, so dump again until they are
+# there, and describe the first bad dump in the log.
+# Count them here, not in the loop above: Android adds a summary of our warnings
+# a moment later, and the check after the stop must not take it for a new one.
+bad_dump=""
+for try in $(seq 1 10); do
+  adb shell dumpsys notification --noredact > "$OUT/notifications.txt"
+  status=$?
+  ours=$(ours_in "$OUT/notifications.txt")
+  [ "$ours" -ge "$seen" ] && break
+  if [ -z "$bad_dump" ]; then
+    bad_dump="$ours of ours, $(wc -c < "$OUT/notifications.txt") bytes, $(wc -l < "$OUT/notifications.txt") lines, adb exit code $status, last line: $(grep -av '^[[:space:]]*$' "$OUT/notifications.txt" | tail -1 | tr -d '\r' | cut -c1-200)"
+  fi
+  sleep 1
+done
 adb logcat -d > "$OUT/logcat.txt"
+if [ -n "$bad_dump" ]; then
+  echo "::warning title=emulator::our warnings were missing from the notification dump: $seen seen before it, $ours in dump $try; the first dump: $bad_dump"
+fi
 
-ours=$(ours_in "$OUT/notifications.txt")
 sms_pkgs=$(grep -oE "pkg=com\.(google\.android\.apps\.messaging|android\.messaging|android\.mms)" "$OUT/notifications.txt" | sort -u | tr '\n' ' ')
 echo "::notice title=emulator::SMS app notifications from: ${sms_pkgs:-none}; notifications from our app: $ours"
 if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "$PKG"; then
@@ -88,6 +106,10 @@ esac
 if [ -z "$sms_pkgs" ]; then
   echo "::warning title=emulator::the emulator's SMS app posted no notification - can't check the end-to-end path here"
   exit 0
+fi
+if [ "$ours" -lt "$seen" ]; then
+  echo "::error title=emulator::$seen fraud warnings were posted and then disappeared ($ours left)"
+  exit 1
 fi
 if [ "$ours" -lt 1 ]; then
   echo "::error title=emulator::scam SMS arrived but no fraud warning was posted"

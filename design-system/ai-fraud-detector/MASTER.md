@@ -7,7 +7,7 @@
 ---
 
 **Project:** AI Fraud Detector (Streamlit, `app.py` + `translations.py`, KZ / RU / EN)
-**Updated:** 2026-12-22, after merging `main` (6-model ensemble, prebuilt model, level advice, readability floor for older visitors). This file describes what ships on branch `redesign/calm-guardian`. It was written from the code, not from the brief.
+**Updated:** 2026-12-25 (UI/UX audit fixes); before that 2026-12-22, after merging `main` (6-model ensemble, prebuilt model, level advice, readability floor for older visitors). This file describes the app as it is in the same commit (the redesign is merged into `main`). It was written from the code, not from the brief.
 **Direction:** "Calm guardian" is a warm, quiet, highly legible consumer-safety look for ordinary people, many of them older and on phones. It uses warm paper, white cards, one indigo accent, and risk hues only on verdicts.
 **Replaces:** "Graphite & Sky" (graphite hero, sky-700 primary) and the earlier navy/cobalt "Trust, rich" brand. Their dark navy sidebar, hero gradient, particle canvas, tone tiles and metric cards are gone.
 **Source of truth for values:** the `:root` block at the top of the UI STYLE `<style>` in `app.py`, and `[theme]` in `.streamlit/config.toml`, which mirrors it for the widgets Streamlit styles itself. If this file disagrees with `:root`, `:root` wins; fix this file.
@@ -25,7 +25,7 @@
 | Control outline (inputs, secondary buttons, empty-state dashes) | `--border-strong` | `#8F8B82` | 3.4:1 on surface (≥ 3:1, WCAG 1.4.11) |
 | Text | `--ink` | `#17171A` | 16.3:1 on bg |
 | Text secondary | `--ink-2` | `#45454D` | 8.6:1 on bg, 8.1:1 on subtle |
-| Text muted (captions, footer, meta) | `--muted` | `#6B6B73` | 4.8:1 on bg, 5.3:1 on surface. **Only 4.5:1 on `--subtle`: use `--ink-2` there.** |
+| Text muted (captions, footer, meta) | `--muted` | `#6B6B73` | 4.8:1 on bg, 5.3:1 on surface. **Only 4.5:1 on `--subtle` and 4.3:1 on `--critical-bg`: use `--ink-2` there.** Captions need `opacity: 1`: Streamlit draws them at .6, which is 2.3:1. |
 | Accent (primary button, focus ring, links, selected states only) | `--accent` | `#4338CA` | 7.9:1 on white, white on accent 7.9:1 |
 | Accent hover | `--accent-hover` | `#3730A3` | — |
 | Accent soft (selected language pill) | `--accent-soft` | `#EEF0FF` | accent text on it 7.0:1 |
@@ -85,7 +85,7 @@ They never appear on buttons, links or decoration.
 
   Anything below 16px makes iOS Safari zoom the page on focus.
 - **Numbers** use `font-variant-numeric: tabular-nums` (metrics, dataframes, verdict score, accuracy bars, meter).
-- **Every percentage in the main flow is a whole number.** People see the risk as "N%" via `risk_score_100()` (a wrapper of `fraud_logic.risk_percent()`), which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables, TXT report and the "Для специалистов" summary row also use whole numbers, the same ones the extension and the phone page show for the same text. The decision threshold is shown as a percentage too ("50%", never "0.50"). Only the JSON export keeps raw decimals.
+- **Every percentage in the main flow is a whole number from 1 to 99.** People see the risk as "N%" via `risk_score_100()` (a wrapper of `fraud_logic.risk_percent()`, the one rule for all interfaces), which stays between 1 and 99 because no model is certain ("0%" would read as a guarantee). The card, the history, the batch table and both CSV files hold the same number for the same check. The meter, accuracy bars, model chart, TXT report and the "Для специалистов" summary row also use whole numbers, the same ones the extension and the phone page show for the same text. The decision threshold is shown as a percentage too ("50%", never "0.50"). Only the JSON export keeps raw decimals.
 
 ---
 
@@ -96,26 +96,29 @@ The main column is centred with `.block-container { max-width: 820px }` (about 7
 1. **Header:** logo (44px) and "AI Fraud Detector", with the language switch on the right. The switch is three text pills, **Қаз / Рус / Eng**, changed through `format_func` only; the option values stay the `TEXT` keys. Below it is the one-line **promise** (`role="heading" aria-level="1"`).
 2. **Input card** (`st.container(key="card_input")`), the hero:
    - the mode selectbox (`mode_select`) with all five modes: sms, call, voice, file, batch;
-   - a large **empty** text area (`main_input_text`) with a placeholder (a `?text=` link pre-fills it and runs the check automatically);
-   - the full-width primary button **"Проверить сообщение"**;
-   - three example chips under "Попробовать пример:", which fill the box, and a quiet "Выберите пример" list (`demo_select`, starts empty) with ten more demo messages from `main`.
+   - a large **empty** text area (`main_input_text`) with a placeholder (a `?text=` link pre-fills it and runs the check automatically). No `max_chars`: the browser silently ignores a longer paste, so the text is cut to 8000 characters on the server and one warning under the verdict says so, as long as the verdict stays (`text_truncated`, or `file_truncated` for a TXT file). A `?text=` link and a voice recording get the same warning, and a batch gets `batch_cells_truncated` above its table;
+   - the full-width primary button **"Проверить сообщение"**; an empty check shows its warning right under it and returns the focus to the box;
+   - three example chips under "Попробовать пример:", which fill the box, and a quiet "Выберите пример" list (`demo_select`, starts empty) with ten more demo messages from `main`. Both are hidden while a file that was read is attached: there is no box to fill then.
 
    The placeholder is `input_placeholder`, or `call_placeholder` in call and voice mode.
 
-   Voice mode shows the recorder only when speech-to-text is installed. Otherwise it shows one calm info line pointing to the text box. File mode adds `txt_file_uploader`; batch mode swaps in the CSV form (`batch_file_uploader`).
+   Voice mode shows the recorder only when speech-to-text is installed. Otherwise it shows one calm info line pointing to the text box. File mode adds `txt_file_uploader` above the form, not in it: the page reacts as soon as a file is attached (the box and the examples go, the old verdict too); batch mode swaps in the CSV uploader (`batch_file_uploader`) with a caption on the expected format above it, outside the form so that a new file clears the old results at once, and a small form for the column name and the button. The results name the column they are for. Files are read by `message_files.py`; it reads UTF-8, UTF-16 and Windows Russian/Kazakh. Anything it recognises as something else (a picture, a damaged file, normally also KOI8-R, ISO-8859-5 and DOS cp866) and a CSV over 200 columns, 300,000 lines or 3 million cells give an error, never a verdict, and in file mode an empty text box to paste the text into. Not every wrong encoding can be recognised: a message with only a word or two of Cyrillic in KOI8-R, ISO-8859-5 or cp866, a Mac Cyrillic file and other languages' Windows encodings can still be misread and get a verdict.
+
+   Choosing an example or a demo, or an empty check, **clears the old verdict**: it must not stand next to another text.
 3. **Result** (after a check; before one, a dashed empty-state hint):
    1. the **verdict card**;
-   2. **"Что делать сейчас"**: first the advice for the level from `fraud_logic.advice_key()` (`st.error` for high/critical, `st.warning` for mid, `st.info` for low; never `st.success`), then the numbered actions from `advice_actions()` minus any the advice already says (`ADVICE_SAYS`; a single remaining action is a card without a number, `.todo-one`; no list at all for a genuine-looking bank code SMS, whose note says what to do), then at most one note (`code_notification_note` for a genuine-looking bank code SMS, else `warning_language_note`), then the outcome disclaimer (`render_disclaimer()`, 15px muted);
+   2. **"Что делать сейчас"**: first the advice for the level from `fraud_logic.advice_key()` (`st.error` for high/critical, `st.warning` for mid, `st.info` for low; never `st.success`), then the numbered steps from `todo_steps()`: `advice_actions()` minus any the advice already says (`ADVICE_SAYS`), at most four, and for high/critical always `act_already` last ("already shared a code or sent money?"). A genuine-looking bank code SMS gets no steps from its words; its note says what to do. A single step is a card without a number (`.todo-one`). Then at most one note (`code_notification_note` for a genuine-looking bank code SMS, else `warning_language_note`), then the outcome disclaimer (`render_disclaimer()`, 15px muted);
    3. **"Почему так"**: up to 4 plain reasons in the current language, the flagged domains, and the highlighted message with a legend of only the categories present;
-   4. **feedback**, one quiet bordered row (`fb_row`): "Результат был точным?" plus the small "Да, верно / Нет, ошибка" kept side by side (`fb_answers`), with the privacy caption (`feedback_privacy_note`) under it;
+   4. **feedback**, one quiet bordered row (`fb_row`): "Результат был точным?" plus the small "Да, верно / Нет, ошибка" side by side (`fb_answers`; they wrap only where both don't fit, at 320px), with the privacy caption (`feedback_privacy_note`) under it;
    5. **"Проверить другое" / "Отправить близкому"** (`next_row`): a pair of equal buttons, side by side when there is room, stacked on a phone (WhatsApp share of the verdict only, never the message);
    6. the **Deep AI card** (`card_deep`), rendered **only when `ANTHROPIC_API_KEY` is set**.
+   In batch mode the result is the section **"Результаты пакетного анализа"** (`batch_result` in session state): it stays through a language switch or a download, its heading gets scroll and focus as the verdict does, and it goes when another file is chosen or the mode changes.
 4. **"Мои проверки":** history as its own section, visible before the first check with a friendly empty state. It is a **compact list** (`.hist-list`) that fits 375px, newest first, last 20: verdict icon + word in the risk colour, "N%", short time "dd.mm HH:MM", and the start of the text. Each entry stores `LevelKey`, so its word follows a language switch (older entries derive it from the stored risk). It offers a CSV download (every stored field) and "Clear", as a pair.
 5. **"Установить на телефон":** its own section, with the "easiest way" line and an expander holding Android / iPhone / Computer tabs. It is the only way in (`show_install_instructions` still opens the expander).
 6. **"Для специалистов / О модели"** (collapsed expander), which holds every model internal:
    - the decision threshold (default 0.5, shown as "50%"), the model fingerprint and held-out accuracy bars (with the "~2% is noise" caption);
    - for the current result:
-     - a four-cell summary row (`.tech-stats`): the same whole-number score as the verdict (`risk_percent()`, at most 99), number of signs, threshold, number of stacked models;
+     - a four-cell summary row (`.tech-stats`): the same whole-number score as the verdict (`risk_percent()`), number of signs, threshold, number of stacked models;
      - the risk meter, the per-model chart and model agreement;
      - the domain analysis, LR feature contributions and RF importances;
      - the learned vocabulary (`+` / `−` chips), the feature vector and text stats;
@@ -150,7 +153,7 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 | high | `shield-alert` | ОПАСНО | Это похоже на мошенничество. | Опасно |
 | critical | `siren` | ОПАСНО | Это похоже на мошенничество. | Опасно |
 
-- **Markup:** `<div id="fraud-result" class="verdict risk-{level}" role="alert|status" aria-atomic="true" tabindex="-1">`. It contains a 52px risk-colour icon tile with a white icon, the word (30/700, risk colour), the sentence (19/600, ink) and the score line "{Уровень} — N%" (16, ink-2).
+- **Markup:** `<div id="fraud-result" class="verdict risk-{level}" role="alert|status" aria-atomic="true" tabindex="-1">`. It contains a 52px risk-colour icon tile with a white icon, the word (30/700, risk colour), the sentence (19/600, ink), the score line "{Уровень} — N%" (16, ink-2) and, last so that the verdict is read out first, "Проверено: «…»" with the first 60 characters of the checked text (`.verdict-checked`, 15, ink-2).
 - **`role`:** `alert` for high/critical, `status` for low/mid.
 - **After "Проверить":** the page scrolls to the card (`scroll_to_result`; smooth unless reduced motion) and moves focus to it. The card shows an accent focus ring only for keyboard focus (`:focus-visible`).
 - **No level is ever called "safe"** («безопасно», «қауіпсіз»): a low score means "no clear signs", not a guarantee (`tests/test_fraud_logic.py` checks the words). **"mid" never uses green** anywhere: card, history, batch or share text. No result uses a green `st.success` box (`tests/test_app_streamlit.py`).
@@ -164,6 +167,7 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 - **Buttons** (all ≥ 44px tall, `--radius-sm`, weight 600):
   - **Primary (form submit):** 56px, accent fill, white 18/700 label, hover `--accent-hover`.
   - **Secondary and download:** surface fill, `--border-strong` outline, ink text, hover `--bg`.
+  - **Primary link button** (iPhone tab): accent fill, white label in every state (the general link colour must not reach it).
   - **Example chips:** pill-shaped (`999px`).
   - **Button icons:** Material icons via `icon=":material/…:"`.
 - **Text area and inputs:** surface, `--border-strong` outline, `--radius-md`; the message box 18px, other inputs 17px. On focus the border turns accent with a 2px solid accent ring.
@@ -193,6 +197,7 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 ## Rules
 
 1. **Never open a `<div>` in one `st.markdown` call and close it in another.** Streamlit closes it immediately. Group widgets with `st.container(key="card_*")` and style `.st-key-card_*`. One self-contained HTML string per `st.markdown` is fine.
+   **Text from a visitor's message or file** goes into such HTML only as `html.escape(one_line(text))` (a blank line ends the HTML block, and the rest becomes live Markdown links), and into plain Markdown (`st.warning`) only through `plain_text()`.
 2. **Icon + word + colour, never colour alone.** This covers:
    - verdicts (icon tile, word, sentence);
    - risk legend chips;
@@ -269,6 +274,6 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
 - [ ] Targets ≥ 44px (small visuals get a 44px `::after` hit area); inputs ≥ 16px
 - [ ] Contrast ≥ 4.5:1 for text and ≥ 3:1 for control outlines
 - [ ] Visible accent focus; `prefers-reduced-motion` respected
-- [ ] Works at 375px and 1280px with no horizontal scroll; Kazakh letters render
+- [ ] Works at 320px, 375px and 1280px with no horizontal scroll; Kazakh letters render
 - [ ] The text box and "Проверить сообщение" are visible without scrolling at 1440×900 and 390×844
 - [ ] New strings exist in KZ, RU and EN; facts match the code (6 models + stacker: LR, RF, GB, TF-IDF/NB, char n-gram LR, MLP); `python -m pytest` passes

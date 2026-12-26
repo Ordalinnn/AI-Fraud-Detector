@@ -31,7 +31,7 @@ An AI-powered prototype that detects fraud and scam patterns in SMS messages, ch
 
 You paste in a suspicious message (or upload a file, or a whole spreadsheet of messages), and the app tells you:
 
-- **How likely it is to be fraud** (a risk percentage, never above 99%)
+- **How likely it is to be fraud** (a risk percentage from 1% to 99%, never 0% or 100%)
 - **Why** — which specific words, phrases, or link patterns triggered the score
 - **What to do about it** — plain-language advice that matches the coloured risk level (it never calls a message "safe": a low score only means no clear signs were found)
 - **Whether its six models agree** with each other (agreement is not a guarantee: the tool can still be wrong)
@@ -109,6 +109,9 @@ translit.py                   Russian/Kazakh written in Latin letters ("Vasha ka
                                rules and models; English is never converted. Same step in the
                                extension and the phone page (normalize.js) and in the Android app
                                (Translit.kt), golden-file checked.
+message_files.py              Reads uploaded files (a TXT with one message, a CSV with many): UTF-8,
+                               UTF-16, Windows Russian/Kazakh. A file it recognises as unreadable
+                               or too large gives an error (no Streamlit, unit-tested).
 mistakes.py                   One CSV format for "the model was wrong" reports (site, extension,
                                Android) = the team's real-message template.
 fraud_logic.py                Pure detection logic (no Streamlit dependency) — feature
@@ -175,7 +178,7 @@ requirements-dev.txt           Adds pytest for running the test suite
 
 ## Getting started
 
-Requires Python 3.9+.
+Requires Python 3.12 (see `runtime.txt`).
 
 ```bash
 pip install -r requirements.txt
