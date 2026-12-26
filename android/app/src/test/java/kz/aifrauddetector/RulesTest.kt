@@ -69,4 +69,68 @@ class RulesTest {
         assertTrue(rules.hasWarningLanguage("Осторожно, мошенники! Никому не сообщайте код из SMS."))
         assertFalse(rules.hasWarningLanguage("Привет, урок перенесли на пятницу"))
     }
+
+    /** Cleaning turns "hоme.kz" (Cyrillic "о") and "h0me.kz" into "home.kz",
+     *  so addresses are also read as written. The same lists as in
+     *  tests/test_bank_notifications.py. */
+    @Test
+    fun codeSmsWithALookalikeAddressIsNotGenuine() {
+        val official = listOf(
+            "kaspi.kz",
+            "KASPI.KZ",
+            "https://Kaspi.kz/pay?id=1",
+            "(https://kaspi.kz)",
+            "www.kaspi.kz",
+            "https://kaspi.kz:443/x.",
+            "my.home.kz",
+            "HTTPS://HOME.KZ/cards",
+            "home.kz",
+            "alataucitybank.kz",
+            "bankffin.kz",
+            "qazpost.kz",
+            "vtb-bank.kz",
+            "kaspibank.kz",
+            "sberbank.ru",
+            "https://alataucitybank.kz",
+            "https://bankffin.kz/x",
+            "https://qazpost.kz/track",
+            "https://vtb-bank.kz",
+            "https://kaspibank.kz",
+            "kaspi.kz.Спасибо",
+        )
+        val lookalike = listOf(
+            "https://hоme.kz/verify", // Cyrillic о
+            "hоme.kz", // Cyrillic о
+            "HОME.KZ", // Cyrillic О
+            "h0me.kz",
+            "https://h0me.kz",
+            "kаspi.kz", // Cyrillic а
+            "https://KАSPI.KZ/x", // Cyrillic А
+            "kaspi.кz", // Cyrillic к
+            "kaspіbank.kz", // Kazakh і
+            "https://qazp0st.kz/pay",
+            "qazp0st.kz",
+            "kaspi.kz.вход.рф",
+            "https://kaspi.kz.вход.рф/x",
+            "KASPI.KZ.ВХОД.РФ",
+            "kaspi.kz.вход.shop",
+            "kaspi.kz-вход.xyz",
+            "evil.com-вход",
+            "вход.evil.com",
+            "kaspi.рф",
+            "https://каспи.рф",
+            "xn--hme-5cd.kz",
+            "https://XN--HME-5CD.KZ/x",
+            "kaspi.xn--p1ai",
+            "kaspi.kz.xn--b1aew.xn--p1ai",
+            "https://kaspi.kz:even@evil.com",
+            "https://вход.com?.kaspi.kz",
+            "http://185.22.1.4/kaspi.kz",
+        )
+        for (d in official) assertTrue(d, rules.isCodeNotification("Ваш код 4821. Никому не сообщайте. $d"))
+        for (d in lookalike) assertFalse(d, rules.isCodeNotification("Ваш код 4821. Никому не сообщайте. $d"))
+        for (t in listOf("Код 4821.Никому не сообщайте.Kaspi.kz", "Код для входа в kaspi.kz.Никому не сообщайте: 4821")) {
+            assertTrue(t, rules.isCodeNotification(t))
+        }
+    }
 }

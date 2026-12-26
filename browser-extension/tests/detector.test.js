@@ -132,10 +132,46 @@ test("single-character typosquat domains are flagged via Levenshtein distance", 
   assert.equal(brandImpersonation("paypa1-secure.com"), "paypal.com");
 });
 
-test("brands sharing a core name across TLDs do not flag each other", () => {
+test("genuine addresses sharing a core name do not flag each other", () => {
+  const { brandImpersonation, domainFlags, extractFeatures } = require("../detector.js");
+  for (const site of ["kaspi.kz", "kaspibank.kz", "vtb.ru", "vtb-bank.kz", "kazpost.kz", "qazpost.kz"]) {
+    for (const d of [site, "www2." + site, "online.my." + site]) {
+      assert.equal(brandImpersonation(d), null, d);
+      assert.ok(!domainFlags(d).some((f) => f.labelKey === "impersonates"), d);
+    }
+  }
+  const f = extractFeatures("Отследите посылку: https://qazpost.kz/track, оплата на kaspibank.kz");
+  assert.deepEqual(f.domains, ["qazpost.kz", "kaspibank.kz"]);
+  assert.equal(f.brandFlag, 0);
+});
+
+test("look-alikes of genuine aliases are flagged under the well-known brand", () => {
   const { brandImpersonation } = require("../detector.js");
+  // the same list as in tests/test_fraud_logic.py
+  for (const [d, brand] of Object.entries({
+    "kaspibank-login.xyz": "kaspi.kz",
+    "kaspi-bank-secure.xyz": "kaspi.kz",
+    "kaspibank.kz.login.top": "kaspi.kz",
+    "kasp1bank.kz": "kaspi.kz",
+    "kaspibаnk.kz": "kaspi.kz", // Cyrillic а
+    "vtb-bank-kz.top": "vtb.ru",
+    "vtb-bank.kz-pay.top": "vtb.ru",
+    "qazp0st.kz": "kazpost.kz",
+    "qazpost-delivery.xyz": "kazpost.kz",
+    "qаzpost.kz": "kazpost.kz", // Cyrillic а
+    "kazpost-delivery.xyz": "kazpost.kz",
+  })) assert.equal(brandImpersonation(d), brand, d);
+});
+
+test("the abandoned sberbank.kz is no longer trusted", () => {
+  const { brandImpersonation, isCodeNotification } = require("../detector.js");
   assert.equal(brandImpersonation("sberbank.ru"), null);
-  assert.equal(brandImpersonation("sberbank.kz"), null);
+  assert.equal(brandImpersonation("online.sberbank.ru"), null);
+  for (const d of ["sberbank.kz", "online.sberbank.kz", "sberbank-kz.top", "sberbаnk.ru", "sberbamk.kz"]) {
+    assert.equal(brandImpersonation(d), "sberbank.ru", d);
+  }
+  assert.equal(isCodeNotification("Ваш код 4821. Никому не сообщайте. sberbank.kz"), false);
+  assert.equal(isCodeNotification("Ваш код 4821. Никому не сообщайте. sberbank.ru"), true);
 });
 
 test("getDomain() does not strip a non-leading www. substring", () => {
@@ -430,6 +466,95 @@ test("isCodeNotification accepts the same hand-written code SMS as Python and no
   // the same list as CODE_SMS_CHECK_ROWS in tests/test_fraud_logic.py
   assert.deepEqual(matchingRows(texts, isCodeNotification),
     [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 24, 25, 26, 28, 29]);
+});
+
+test("a code SMS may point at a bank's old and new address, a short name matches only itself", () => {
+  const { isCodeNotification } = require("../detector.js");
+  // the same lists as in tests/test_bank_notifications.py
+  const sms = (d) => `Ваш код 4821. Никому не сообщайте. ${d}`;
+  for (const d of ["jusan.kz", "alataucitybank.kz", "freedombank.kz", "bankffin.kz", "homecredit.kz", "home.kz",
+    "my.home.kz", "https://home.kz/cards", "qazpost.kz", "vtb-bank.kz", "kaspibank.kz"]) {
+    assert.equal(isCodeNotification(sms(d)), true, d);
+  }
+  for (const d of ["smart-home.kz", "myhome.kz", "home.kzz", "home.kz.evil.com", "home.kz-login.top",
+    "evil.com/home.kz", "https://home.kz@evil.com", "home.com", "bankffin.kz.top", "my-bankffin.kz"]) {
+    assert.equal(isCodeNotification(sms(d)), false, d);
+  }
+});
+
+// The same two lists as in tests/test_bank_notifications.py and
+// android/app/src/test/java/kz/aifrauddetector/RulesTest.kt.
+const OFFICIAL_ADDRESSES = [
+  "kaspi.kz",
+  "KASPI.KZ",
+  "https://Kaspi.kz/pay?id=1",
+  "(https://kaspi.kz)",
+  "www.kaspi.kz",
+  "https://kaspi.kz:443/x.",
+  "my.home.kz",
+  "HTTPS://HOME.KZ/cards",
+  "home.kz",
+  "alataucitybank.kz",
+  "bankffin.kz",
+  "qazpost.kz",
+  "vtb-bank.kz",
+  "kaspibank.kz",
+  "sberbank.ru",
+  "https://alataucitybank.kz",
+  "https://bankffin.kz/x",
+  "https://qazpost.kz/track",
+  "https://vtb-bank.kz",
+  "https://kaspibank.kz",
+  "kaspi.kz.Спасибо",
+];
+const LOOKALIKE_ADDRESSES = [
+  "https://hоme.kz/verify", // Cyrillic о
+  "hоme.kz", // Cyrillic о
+  "HОME.KZ", // Cyrillic О
+  "h0me.kz",
+  "https://h0me.kz",
+  "kаspi.kz", // Cyrillic а
+  "https://KАSPI.KZ/x", // Cyrillic А
+  "kaspi.кz", // Cyrillic к
+  "kaspіbank.kz", // Kazakh і
+  "https://qazp0st.kz/pay",
+  "qazp0st.kz",
+  "kaspi.kz.вход.рф",
+  "https://kaspi.kz.вход.рф/x",
+  "KASPI.KZ.ВХОД.РФ",
+  "kaspi.kz.вход.shop",
+  "kaspi.kz-вход.xyz",
+  "evil.com-вход",
+  "вход.evil.com",
+  "kaspi.рф",
+  "https://каспи.рф",
+  "xn--hme-5cd.kz",
+  "https://XN--HME-5CD.KZ/x",
+  "kaspi.xn--p1ai",
+  "kaspi.kz.xn--b1aew.xn--p1ai",
+  "https://kaspi.kz:even@evil.com",
+  "https://вход.com?.kaspi.kz",
+  "http://185.22.1.4/kaspi.kz",
+];
+
+test("a code SMS with a look-alike address is not genuine", () => {
+  const { isCodeNotification, analyzeText } = require("../detector.js");
+  for (const sms of [(d) => `Ваш код 4821. Никому не сообщайте. ${d}`,
+    (d) => `Срочно! Карта заблокирована. Код для входа 4821, никому не сообщайте. ${d}`]) {
+    for (const d of OFFICIAL_ADDRESSES) assert.equal(isCodeNotification(sms(d)), true, d);
+    for (const d of LOOKALIKE_ADDRESSES) {
+      assert.equal(isCodeNotification(sms(d)), false, d);
+      assert.equal(analyzeText(sms(d)).codeNotification, false, d);
+    }
+  }
+});
+
+test("a code SMS without a space after the full stop stays genuine", () => {
+  const { isCodeNotification } = require("../detector.js");
+  for (const text of ["Код 4821.Никому не сообщайте.Kaspi.kz", "Код для входа в kaspi.kz.Никому не сообщайте: 4821",
+    "Код 4821.Никому не сообщайте.Halyk", "Kod 4821.Nikomu ne soobshchayte."]) {
+    assert.equal(isCodeNotification(text), true, text);
+  }
 });
 
 test("a code SMS that points at a person, a chat, a link or a phone is not a notification", () => {

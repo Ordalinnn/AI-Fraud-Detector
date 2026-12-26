@@ -144,12 +144,47 @@ def test_real_global_brand_domain_is_not_flagged():
     assert brand_impersonation("checkout.amazon.com") is None
 
 
-def test_brands_sharing_a_core_name_across_tlds_do_not_flag_each_other():
-    # sberbank.kz and sberbank.ru share the "sberbank" core; a domain that
-    # is itself one of our known real brands must never be flagged as
-    # impersonating a *different* KNOWN_BRANDS entry with the same core.
+def test_genuine_addresses_sharing_a_core_name_do_not_flag_each_other():
+    # kaspibank.kz contains the "kaspi" core, vtb-bank.kz the "vtb" one and
+    # qazpost.kz is one edit from "kazpost"; a domain that is itself a genuine
+    # address must never be flagged as impersonating a *different*
+    # KNOWN_BRANDS entry.
+    for site in ["kaspi.kz", "kaspibank.kz", "vtb.ru", "vtb-bank.kz", "kazpost.kz", "qazpost.kz"]:
+        for d in [site, "www2." + site, "online.my." + site]:
+            assert brand_impersonation(d) is None, d
+            assert not any(key == "impersonates" for key, _, _ in domain_flags(d)), d
+    features, domains = extract_features("Отследите посылку: https://qazpost.kz/track, оплата на kaspibank.kz")
+    assert domains == ["qazpost.kz", "kaspibank.kz"]
+    assert features["brand_flag"] == 0
+
+
+def test_lookalikes_of_genuine_aliases_are_flagged_under_the_well_known_brand():
+    # The same list as in browser-extension/tests/detector.test.js.
+    for d, brand in {
+        "kaspibank-login.xyz": "kaspi.kz",
+        "kaspi-bank-secure.xyz": "kaspi.kz",
+        "kaspibank.kz.login.top": "kaspi.kz",
+        "kasp1bank.kz": "kaspi.kz",
+        "kaspibаnk.kz": "kaspi.kz",  # Cyrillic а
+        "vtb-bank-kz.top": "vtb.ru",
+        "vtb-bank.kz-pay.top": "vtb.ru",
+        "qazp0st.kz": "kazpost.kz",
+        "qazpost-delivery.xyz": "kazpost.kz",
+        "qаzpost.kz": "kazpost.kz",  # Cyrillic а
+        "kazpost-delivery.xyz": "kazpost.kz",
+    }.items():
+        assert brand_impersonation(d) == brand, d
+
+
+def test_abandoned_sberbank_kz_is_no_longer_trusted():
+    # Sberbank Kazakhstan became Bereke Bank in 2022 and sberbank.kz is gone
+    # from DNS: whoever registers it must not be taken for the bank.
     assert brand_impersonation("sberbank.ru") is None
-    assert brand_impersonation("sberbank.kz") is None
+    assert brand_impersonation("online.sberbank.ru") is None
+    for d in ["sberbank.kz", "online.sberbank.kz", "sberbank-kz.top", "sberbаnk.ru", "sberbamk.kz"]:
+        assert brand_impersonation(d) == "sberbank.ru", d
+    assert not is_code_notification("Ваш код 4821. Никому не сообщайте. sberbank.kz")
+    assert is_code_notification("Ваш код 4821. Никому не сообщайте. sberbank.ru")
 
 
 def test_homoglyph_domain_feature_and_rule_boost():
@@ -306,6 +341,26 @@ def test_highlight_text_escapes_html_to_prevent_injection():
     result = highlight_text("<script>alert(1)</script>")
     assert "<script>" not in result
     assert "&lt;script&gt;" in result
+
+
+def test_highlight_text_leaves_no_line_break_that_markdown_would_see():
+    # Two bare "\r" are a blank line in Markdown: it ended the HTML block, and
+    # a scam link after it became clickable.
+    assert highlight_text("a\r\rb") == "a<br><br>b"
+    assert highlight_text("a\r\nb\rc\nd\n\re") == "a<br>b<br>c<br>d<br><br>e"
+    assert highlight_text("\rотправьте код\r\n\r\nhttp://bad-site.xyz\r\r[x](http://b.top)\r") == (
+        '<br>отправьте <span class="hl-secret">код</span><br><br>'
+        '<span class="hl-link">http://bad-site.xyz</span><br><br>'
+        '[x](<span class="hl-link">http://b.top)</span><br>'
+    )
+
+
+def test_highlight_text_marks_the_same_words_with_any_line_ending():
+    text = "Срочно!\nВаша карта заблокирована\n\nhttp://bad-site.xyz\nкод & <b>"
+    expected = highlight_text(text)
+    assert expected.count("<span") >= 4
+    assert highlight_text(text.replace("\n", "\r")) == expected
+    assert highlight_text(text.replace("\n", "\r\n")) == expected
 
 
 def test_highlight_text_plain_safe_text_is_unwrapped():
