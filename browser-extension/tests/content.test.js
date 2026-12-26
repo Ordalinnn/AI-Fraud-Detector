@@ -51,7 +51,7 @@ test("WhatsApp: scam messages get a label (incoming and own), normal ones don't"
   await sc.scan();
   const badges = doc.querySelectorAll(".afd-badge");
   assert.equal(badges.length, 2);
-  assert.match(badges[0].textContent, /^⚠️ Похоже на мошенничество · \d+\.\d% · почему\? ▾$/);
+  assert.match(badges[0].textContent, /^⚠️ Похоже на мошенничество · [1-9]\d?% · почему\? ▾$/);
   assert.deepEqual(sc.status(), { host: "web.whatsapp.com", running: true, checked: 3, flagged: 2 });
   assert.ok(badges[0].parentElement.previousElementSibling.textContent.includes("заблокирована"));
   sc.stop();
