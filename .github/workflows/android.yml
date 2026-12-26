@@ -3,7 +3,8 @@ name: Android app
 # Builds the Android app (android/), runs its unit tests - including the
 # check that the on-device model gives the same probabilities as the
 # scikit-learn model - and publishes the APK so it can be installed on a
-# phone straight from the Releases page.
+# phone straight from the Releases page. Only main is published there: the
+# website links to that APK.
 
 on:
   push:
@@ -78,7 +79,7 @@ jobs:
           path: AI-Fraud-Detector.apk
 
       - name: Publish to the "android-latest" release
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,7 +131,7 @@ jobs:
             bash android/ci/emulator_smoke.sh AI-Fraud-Detector.apk
 
       - name: Publish screenshots
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
