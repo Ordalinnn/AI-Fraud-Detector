@@ -31,6 +31,10 @@ class FraudScorer internal constructor(
     /** Model trained on de-disguised text (text_normalize.py): undo the
      *  same disguises here ("к0д", Latin look-alikes, "к о д ы"). */
     private val normalize: Boolean,
+    /** Greetings and function words (FraudRules.commonWords): "suspicious
+     *  word: hello" explains nothing, so they are not shown. The probability
+     *  does not use this list. */
+    private val commonWords: Set<String> = emptySet(),
 ) : MessageScorer {
 
     private fun prepare(text: String) = if (normalize) TextNormalizer.normalize(text) else text
@@ -52,14 +56,16 @@ class FraudScorer internal constructor(
 
     /** The words of an already prepared text that pushed the score up the
      *  most - a simple, honest explanation: each word's n-grams' weights
-     *  summed. Punctuation stuck to a word ("заблокирована,") is dropped. */
+     *  summed. Punctuation stuck to a word ("заблокирована,") is dropped, and
+     *  so are the common words; the next ones take their place. */
     fun suspiciousWords(prepared: String, count: Int): List<String> {
         val scored = words(prepared).distinct().map { word ->
             word to wordNgrams(word).map(vocabulary::find).filter { it >= 0 }
                 .sumOf { vocabulary.idf[it] * vocabulary.weight[it] }
         }
         return scored.filter { it.second > 0 }.sortedByDescending { it.second }
-            .map { (w, _) -> w.replace(EDGE_PUNCTUATION, "").ifEmpty { w } }.distinct().take(count)
+            .map { (w, _) -> w.replace(EDGE_PUNCTUATION, "").ifEmpty { w } }.distinct()
+            .filter { it !in commonWords }.take(count)
     }
 
     // ---------- tokenisation identical to scikit-learn's char_wb ----------
@@ -115,7 +121,7 @@ class FraudScorer internal constructor(
             else -> false
         }
 
-        fun load(input: InputStream): FraudScorer {
+        fun load(input: InputStream, commonWords: Set<String> = emptySet()): FraudScorer {
             val weights = TreeMap<String, DoubleArray>() // n-gram -> [idf, coefficient], sorted for Vocabulary
             var intercept = 0.0
             var nMin = 2
@@ -141,7 +147,7 @@ class FraudScorer internal constructor(
             val rows = weights.values.toList()
             val vocabulary = Vocabulary(weights.keys.toTypedArray(),
                 DoubleArray(rows.size) { rows[it][0] }, DoubleArray(rows.size) { rows[it][1] })
-            return FraudScorer(vocabulary, intercept, nMin, nMax, normalize)
+            return FraudScorer(vocabulary, intercept, nMin, nMax, normalize, commonWords)
         }
     }
 }

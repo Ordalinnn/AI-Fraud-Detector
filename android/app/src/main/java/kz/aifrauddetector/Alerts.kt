@@ -35,8 +35,7 @@ object Alerts {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(context, alert.id, open,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val pct = Math.round(alert.probability * 100)
-        val title = context.getString(R.string.alert_title, pct)
+        val title = context.getString(R.string.alert_title, riskPercent(alert.probability))
         val snippet = alert.text.replace('\n', ' ').take(140)
         val body = context.getString(R.string.alert_body, alert.app, snippet)
         val note = if (alert.warningLanguage) context.getString(R.string.note_warning_language) + "\n\n" else ""

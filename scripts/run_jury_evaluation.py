@@ -4,9 +4,19 @@ Reproducible answers to the jury's three pre-defense requests
 
     python scripts/run_jury_evaluation.py            # full run (~3-5 min)
     python scripts/run_jury_evaluation.py --quick    # fewer repeats, for a smoke test
-    python scripts/run_jury_evaluation.py --real data/real/my_messages.csv
+    python scripts/run_jury_evaluation.py --real eval/real_world/data/mine.csv
+    python scripts/run_jury_evaluation.py --out-dir some/folder
 
-Writes everything to reports/jury_evaluation/:
+Writes everything to reports/jury_evaluation_<today>/ (or --out-dir). The
+folder reports/jury_evaluation/ is the dated snapshot of 10.10.2026 (5-model
+system) that the written reports quote: don't write over it.
+
+What is trained here: the 1,398 hand-written messages + the 400 real UCI SMS.
+The site's model also learns from the bank, Kazakhstan-scheme and family files
+(fm.extra_training_examples), so its numbers are in the reports of those
+steps (latest: reports/family/REPORT_RU.md), not here.
+
+Output files:
     results.json   every number used in the report
     *.csv          the tables
     *.png          the charts
@@ -25,7 +35,10 @@ Sections
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import importlib.util
 import json
+import platform
 import re
 import sys
 import time
@@ -41,7 +54,8 @@ sys.path.insert(0, str(ROOT))
 import fraud_eval as fe  # noqa: E402
 import fraud_model as fm  # noqa: E402
 
-OUT = ROOT / "reports" / "jury_evaluation"
+# replaced by --out-dir in main(); reports/jury_evaluation/ is the October snapshot
+OUT = ROOT / "reports" / f"jury_evaluation_{dt.date.today():%Y-%m-%d}"
 COMPARE = fe.SYSTEMS
 OLD_MEMBERS = ["old_lr", "old_rf", "old_gb", "old_tfidf"]
 
@@ -191,6 +205,15 @@ def section1(df, feats, groups, extra, extra_feats, n_repeats: int, out: dict):
 # =========================
 # SECTION 2
 # =========================
+def load_real_messages(path) -> pd.DataFrame:
+    """The team's collected messages, read by the same loader as
+    eval/real_world/evaluate_real.py, so one CSV works with both scripts."""
+    spec = importlib.util.spec_from_file_location("evaluate_real", ROOT / "eval" / "real_world" / "evaluate_real.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.load_real_csv(path)
+
+
 def section2(df, feats, groups, extra, extra_feats, pooled, s_jury, te_jury, real_csv, out: dict):
     y = df["label"].to_numpy()
     res = {}
@@ -221,8 +244,17 @@ def section2(df, feats, groups, extra, extra_feats, pooled, s_jury, te_jury, rea
     families = [f for f in fam.dropna().unique()]
     fam_rows = []
     g = np.asarray(groups)
+    # The "english examples" / "kazakh examples" sections mix bank, prize and
+    # account scams, so they belong to no family and stay in training. To show
+    # what that is worth, the new system is also scored without them (n_mixed).
+    mixed = np.where((y == 1) & fam.isna().to_numpy())[0]
     for f in sorted(families):
-        fam_idx = np.where(fam.to_numpy() == f)[0]
+        # Scams only. fe.load_dataset tags a message with the nearest category
+        # comment above it, and 28 ordinary safe messages in app.py ("привет как
+        # дела", "ваш заказ доставлен") follow a "# SAFE examples" line without
+        # a colon, so they kept the romance tag of the section before. Counting
+        # them as "missed scams" deflated that family's recall (41.5 %).
+        fam_idx = np.where((fam.to_numpy() == f) & (y == 1))[0]
         if len(fam_idx) < 8:
             continue
         leak_groups = set(g[fam_idx].tolist())
@@ -235,6 +267,8 @@ def section2(df, feats, groups, extra, extra_feats, pooled, s_jury, te_jury, rea
         row = {"family": f, "n_test": int(len(te)), "n_train": int(len(tr))}
         for k in ["old_ensemble_rules", "final", "char", "tfidf", "baseline"]:
             row[f"recall_{k}"] = float(np.mean(sc[k] >= 0.5))
+        tr2 = np.where(~np.isin(g, list(leak_groups | set(g[mixed].tolist()))))[0]
+        row["recall_final_no_mixed"] = float(np.mean(fe.score_split(df, feats, groups, tr2, te)["final"] >= 0.5))
         fam_rows.append(row)
         print(f"  unseen family {f}: n={len(te)} old={row['recall_old_ensemble_rules']:.2f} new={row['recall_final']:.2f}")
     fam_df = pd.DataFrame(fam_rows)
@@ -243,8 +277,8 @@ def section2(df, feats, groups, extra, extra_feats, pooled, s_jury, te_jury, rea
     res["unseen_families"] = {
         "rows": r4(fam_df.to_dict(orient="records")),
         "weighted_recall": r4({k: float(np.average(fam_df[f"recall_{k}"], weights=w))
-                               for k in ["old_ensemble_rules", "final", "char", "tfidf", "baseline"]}),
-        "n_families": int(len(fam_df)),
+                               for k in ["old_ensemble_rules", "final", "char", "tfidf", "baseline", "final_no_mixed"]}),
+        "n_families": int(len(fam_df)), "n_scams": int(w.sum()), "n_mixed": int(len(mixed)),
     }
 
     # 2c. independent REAL messages: the held-out half of the UCI corpus,
@@ -293,12 +327,7 @@ def section2(df, feats, groups, extra, extra_feats, pooled, s_jury, te_jury, rea
     real["uci_holdout_en"] = r
     print("UCI real holdout:", json.dumps(r4({k: v for k, v in r.items() if not k.startswith("examples")}), ensure_ascii=False)[:900])
     if real_csv:
-        rc = pd.read_csv(real_csv)
-        need = {"text", "label"}
-        if not need <= set(rc.columns):
-            raise SystemExit(f"{real_csv} needs columns {need}")
-        rc = rc.dropna(subset=["text", "label"])
-        rc["language"] = rc.get("language", rc["text"].map(fe.detect_language))
+        rc = load_real_messages(real_csv)
         sc = score_old_new(rc["text"].tolist())
         rows = []
         for lang, sub in [("all", rc)] + list(rc.groupby("language")):
@@ -437,10 +466,13 @@ def charts(out, pooled, df, tables):
 
 
 def main():
+    global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="1 CV repeat instead of 3")
-    ap.add_argument("--real", type=str, default=None, help="CSV with columns text,label[,language] of real messages")
+    ap.add_argument("--real", type=str, default=None, help="CSV of real messages, eval/real_world/template.csv layout")
+    ap.add_argument("--out-dir", type=Path, default=OUT, help="where to write (default: reports/jury_evaluation_<today>)")
     args = ap.parse_args()
+    OUT = args.out_dir
     OUT.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
@@ -450,7 +482,10 @@ def main():
     out = {"dataset": {"n": int(len(df)), "fraud": int(df["label"].sum()), "safe": int((df["label"] == 0).sum()),
                        "languages": df["language"].value_counts().to_dict(),
                        "fraud_by_language": df[df.label == 1]["language"].value_counts().to_dict()}}
-    print(out["dataset"])
+    out["system"] = {"base_models": fm.BASE_MODELS, "python": platform.python_version(), "platform": platform.system(),
+                     "libraries": fm.library_versions(),
+                     "trained_on": "hand-written messages + UCI sample (not the bank / KZ-scheme / family files)"}
+    print(out["dataset"], out["system"])
 
     extra = pd.DataFrame(fm.load_real_training_sample(), columns=["text", "label"])
     extra_feats = fm.featurise(extra["text"])

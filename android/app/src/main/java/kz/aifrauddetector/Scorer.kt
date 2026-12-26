@@ -36,7 +36,9 @@ object Scorer {
             return full
         } catch (e: Throwable) { // OutOfMemoryError is not an Exception
             Log.w(TAG, "model: light, the full one can't be used here", e)
-            return open("char_model.tsv").use { FraudScorer.load(it) }
+            // Only for the words shown: without this list the check still works.
+            val commonWords = runCatching { open("rules.json").use { FraudRules.loadCommonWords(it) } }.getOrDefault(emptySet<String>())
+            return open("char_model.tsv").use { FraudScorer.load(it, commonWords) }
         }
     }
 

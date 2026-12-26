@@ -42,7 +42,7 @@ object Mistakes {
             text = t,
             label = if (predictedFraud) 0 else 1,
             language = detectLanguage(t),
-            source = "$source: model said ${if (predictedFraud) "fraud" else "safe"} ${Math.round(probability * 100)}%",
+            source = "$source: model said ${if (predictedFraud) "fraud" else "safe"} ${riskPercent(probability)}%",
             date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now),
         )
     }

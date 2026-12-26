@@ -17,6 +17,14 @@ test("report stores the CORRECTED label and the language", () => {
   assert.equal(M.makeEntry({ text: "Your parcel", predictedFraud: false }).language, "en");
 });
 
+test("the report names the percentage the person saw (never 100%)", () => {
+  const { riskPercent } = require("../detector.js");
+  for (const prob of [0, 0.004, 0.125, 0.5, 0.905, 0.994, 0.996, 0.9999, 1]) {
+    const { source } = M.makeEntry({ text: "a", predictedFraud: true, prob });
+    assert.equal(source, `extension: model said fraud ${riskPercent(prob)}%`);
+  }
+});
+
 test("newest first, one entry per text, capped", () => {
   let list = [];
   list = M.addTo(list, M.makeEntry({ text: "a message", predictedFraud: true }));

@@ -26,6 +26,16 @@
     return cyr >= lat ? "ru" : "en";
   }
 
+  // The percentage the person saw: same rule as riskPercent() in detector.js
+  // (round half to even, from 1 to 99). Written out here because this file
+  // loads before detector.js.
+  function shownPercent(prob) {
+    const x = prob * 100;
+    let n = Math.round(x);
+    if (x - Math.floor(x) === 0.5 && n % 2) n -= 1;
+    return Math.max(1, Math.min(99, n));
+  }
+
   // `predictedFraud`: what the model said; the report means "the opposite is
   // true", so the CSV label is the corrected one.
   function makeEntry({ text, predictedFraud, prob, source }) {
@@ -34,7 +44,7 @@
       text: t,
       label: predictedFraud ? 0 : 1,
       language: detectLanguage(t),
-      source: `${source || "extension"}: model said ${predictedFraud ? "fraud" : "safe"} ${Math.round((prob || 0) * 100)}%`,
+      source: `${source || "extension"}: model said ${predictedFraud ? "fraud" : "safe"} ${shownPercent(prob || 0)}%`,
       date: new Date().toISOString().slice(0, 10),
     };
   }

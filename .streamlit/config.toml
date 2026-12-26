@@ -38,8 +38,12 @@ showWidgetBorder = true
 baseRadius = "12px"
 buttonRadius = "12px"
 baseFontSize = 17
-# Golos Text covers Kazakh (ә ғ қ ң ө ұ ү һ і) and Russian Cyrillic.
-font = "Golos Text:https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap, sans-serif"
+# Golos Text covers Kazakh (ә ғ қ ң ө ұ ү һ і) and Russian Cyrillic. This is
+# the only place that loads it. Without internet the page uses Source Sans,
+# which Streamlit ships itself. No fallback list after the address: Streamlit
+# would make it part of the address, and "display=swap" (show the text at
+# once, change the font later) would be lost.
+font = "Golos Text:https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap"
 greenColor = "#15803D"
 greenBackgroundColor = "#ECFDF3"
 orangeColor = "#B45309"

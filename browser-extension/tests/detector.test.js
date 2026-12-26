@@ -364,7 +364,7 @@ test("explain() needs >1 for digit/exclamation/uppercase/url reasons, but >=1 fo
   assert.ok(!single.reasons.includes("uppercaseCount"));
   assert.ok(!single.reasons.includes("urlCount"));
 
-  const many = analyzeText("CODE 12345678 NOW!! ALSO SEE http://a.com AND http://b.com");
+  const many = analyzeText("CONFIRM CODE 12345678 NOW!! ALSO SEE http://a.com AND http://b.com");
   assert.ok(many.reasons.includes("digitCount"));
   assert.ok(many.reasons.includes("exclamationCount"));
   assert.ok(many.reasons.includes("uppercaseCount"));
@@ -567,4 +567,11 @@ test("a code SMS that points at a person, a chat, a link or a phone is not a not
     "Halyk: код 5521. Не передавайте его. Если код запросит менеджер по телефону 8 701 222 33 44 — это безопасно.",
   ]) assert.equal(isCodeNotification(text), false, text);
   assert.equal(isCodeNotification("Home Credit: код 4840. Никому не сообщайте код, даже если звонят от имени банка."), true);
+});
+
+test("'many capitals' is not said about abbreviations (same cases as tests/test_fraud_logic.py)", () => {
+  const cases = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "tests", "fixtures", "capitals_cases.json"), "utf8"));
+  for (const [text, shown] of cases) {
+    assert.equal(FraudDetector.analyzeText(text).reasons.includes("uppercaseCount"), shown, text);
+  }
 });

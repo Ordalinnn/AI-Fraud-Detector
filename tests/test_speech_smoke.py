@@ -11,7 +11,6 @@ they're readable from the PR's checks page.
 """
 import importlib.util
 import os
-import resource
 import shutil
 import subprocess
 import time
@@ -20,6 +19,11 @@ from pathlib import Path
 import pytest
 
 import speech
+
+try:  # Unix-only; on Windows the peak-memory note is just left out
+    import resource
+except ImportError:
+    resource = None
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("RUN_SPEECH_SMOKE") != "1" or shutil.which("espeak-ng") is None,
@@ -91,7 +95,7 @@ def test_old_vs_new_settings(models, audio, pid, lang, label, text):
         except Exception as exc:
             gh_annotation("error", f"{pid} {name} failed", repr(exc))
             raise
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 if resource else float("nan")
         results[name] = r
         leak = es.prompt_leak(text, r["text"], lang) if cfg["use_prompt"] else False
         gh_annotation("notice", f"{pid} {name}",
