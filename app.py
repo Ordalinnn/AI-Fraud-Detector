@@ -491,9 +491,25 @@ def apply_lang_change():
     # language's label (otherwise the switch keeps showing the old wording).
     if "mode_select" in st.session_state:
         st.session_state["mode_select"] = st.session_state["mode_select"]
+    # The text in the box stays as it is, but the demo list goes back to its
+    # placeholder: picking the same demo again gives it in the new language.
+    if "demo_select" in st.session_state:
+        st.session_state["demo_select"] = None
 
 lang = st.session_state.lang
 T = get_translations(lang)
+
+
+def set_box(text):
+    """Put a text into the message box: the ONLY way the code may write it.
+
+    The browser keeps what was typed but not sent with the form and sends that
+    with the button, even when the box has since been given another text here:
+    the example stood in the box and the verdict was about the visitor's own
+    words. So every text set here comes with a new form and a new box
+    (box_no is in both keys), which know nothing about the old one."""
+    st.session_state["main_input_text"] = text
+    st.session_state["box_no"] = st.session_state.get("box_no", 0) + 1
 
 
 # =========================
@@ -540,7 +556,7 @@ if _shared and re.fullmatch(r"https?://\S+[?&#]text=\S*", _shared.strip()):
     _shared = ""
 if _shared and st.session_state.get("shared_consumed") != _shared:
     st.session_state["shared_consumed"] = _shared
-    st.session_state["main_input_text"] = _shared
+    set_box(_shared)
     st.session_state["mode_select"] = "sms"
     st.session_state["shared_autorun"] = True
     st.session_state["scroll_to_result"] = True
@@ -3247,6 +3263,19 @@ textarea { background: var(--surface) !important; }
 [data-testid="stTooltipIcon"] button { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
 /* Markdown headings' 17px "link to heading" anchors: tiny extra tab stops, no use here */
 [data-testid="stHeaderActionElements"] { display: none !important; }
+/* "Press Ctrl+Enter to submit form": English on every page, and it covers the
+   text. In a form it is the first <span> of the element; a character counter
+   (max_chars; no field has one today) would be the second, after a "•", and
+   stays. Outside a form a counter can be the first: scope this rule then. */
+[data-testid="InputInstructions"] > span:first-child { display: none; }
+[data-testid="InputInstructions"] > span:first-child + span::before { content: none; }
+/* Batch summary: the whole word ("Без явных признаков"), on two lines if it
+   must be. Streamlit cuts a metric's label to one line with "…". */
+.st-key-batch_counts [data-testid="stMetricLabel"], .st-key-batch_counts [data-testid="stMetricLabel"] * {
+    white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: normal; word-break: normal;
+}
+/* 15px: "Осторожно" fits its narrow column in one piece */
+.st-key-batch_counts [data-testid="stMetricLabel"] p:not([class]) { font-size: 15px; line-height: 1.3; }
 [data-testid="stSlider"] [role="slider"] { width: 24px !important; height: 24px !important; }
 /* ...and an invisible 44px hit area around both (no layout change; the thumb is already absolute) */
 [data-testid="stTooltipIcon"] button { position: relative; }
@@ -3481,7 +3510,7 @@ def render_voice_input():
                 st.warning(T["voice_empty"])
             else:
                 _clear_result()
-                st.session_state["main_input_text"] = result["text"][:MAX_INPUT_CHARS + 1]  # + 1: see text_cut
+                set_box(result["text"][:MAX_INPUT_CHARS + 1])  # + 1: see text_cut
                 st.session_state["voice_last"] = {k: v for k, v in result.items() if k != "text"}
                 st.rerun()
 
@@ -3567,30 +3596,25 @@ def _clear_batch_result():
     st.session_state.pop("batch_result", None)
 
 
-def _fill_example(key):
-    """Example chip: put a ready-made message into the box (callbacks run
-    before the rerun, so the form's text area picks the new value up)."""
+def _fill_box(text_key):
+    """Put a ready-made message, in the page language, into the box (callbacks
+    run before the rerun, so the form's text area picks the new value up)."""
     _clear_result()
-    st.session_state["main_input_text"] = T[f"ex_{key}_text"]
+    set_box(get_translations(st.session_state.lang)[text_key])
+
+
+def _fill_example(key):
+    """Example chip."""
+    _fill_box(f"ex_{key}_text")
     st.session_state["demo_select"] = None  # the list no longer matches the box
 
 
 # More examples, under the three chips: the full demo list, as a picker that
 # starts on a placeholder (index=None), so nothing is "already selected" and
 # the box stays empty until a demo is picked.
-DEMO_TEXTS = {
-    "Fraud SMS": "Срочно! Ваша карта заблокирована. Отправьте код из SMS и перейдите по ссылке http://secure-login.xyz",
-    "Fraud Call": "Здравствуйте, я сотрудник службы безопасности банка. По вашему счету подозрительная операция. Назовите код из SMS, чтобы мы отменили перевод.",
-    "Safe Message": "Привет, завтра урок математики в 9:00. Не забудь тетрадь.",
-    "Fake Delivery": "Ваша посылка задержана. Срочно оплатите таможенную пошлину по ссылке http://delivery-pay-online.xyz",
-    "Fake Prize": "Поздравляем! Вы выиграли приз. Для получения подарка введите номер карты и CVV.",
-    "Relative Scam": "Ваш родственник попал в аварию. Срочно переведите деньги, никому не говорите.",
-    "Fake Job Offer": "Поздравляем, вы приняты на удаленную работу. Для оформления выплат отправьте фото удостоверения, номер карты и OTP-код из SMS.",
-    "Marketplace Prepayment Scam": "Здравствуйте, я покупатель с маркетплейса. Подтвердите получение оплаты: перейдите по ссылке https://safe-deal-confirm.top и введите данные карты.",
-    "Fake Utility Debt": "Уведомление ЖКХ: у вас долг за коммунальные услуги. Во избежание отключения света оплатите сегодня по ссылке http://pay-service-24.site.",
-    "Investment Scam": "Гарантированный доход 30% в неделю! Переведите деньги на инвестиционный счет и сообщите код подтверждения для активации."
-}
-DEMO_LABEL_KEYS = {
+# Option value (the same in every language) -> translations.py key of its
+# label; the message itself is under the same key + "_text".
+DEMO_KEYS = {
     "Fraud SMS": "demo_fraud_sms",
     "Fraud Call": "demo_fraud_call",
     "Safe Message": "demo_safe_message",
@@ -3610,9 +3634,8 @@ def apply_demo_change():
     # "demo_select" is re-initialized in the fresh session state, or with a
     # value from a stale client-side cache - leave the box as it is then.
     selected_demo = st.session_state.get("demo_select")
-    if selected_demo in DEMO_TEXTS:
-        _clear_result()
-        st.session_state["main_input_text"] = DEMO_TEXTS[selected_demo]
+    if selected_demo in DEMO_KEYS:
+        _fill_box(f"{DEMO_KEYS[selected_demo]}_text")
 
 
 with st.container(key="card_input"):
@@ -3657,9 +3680,18 @@ with st.container(key="card_input"):
             # although the file is what gets checked.
             uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader",
                                         on_change=_clear_result)
-        with st.form("analysis_form", clear_on_submit=False):
-            input_text = message_files.decode_text(uploaded.getvalue()) if uploaded else ""
-            file_read = bool(input_text and input_text.strip())
+        input_text = message_files.decode_text(uploaded.getvalue()) if uploaded else ""
+        file_read = bool(input_text and input_text.strip())
+        if uploaded and not file_read and st.session_state.get("file_without_text") != uploaded.file_id:
+            # The box is shown for this file (see below), emptied once per file:
+            # what it held before is not the text of this file.
+            st.session_state["file_without_text"] = uploaded.file_id
+            set_box("")
+        # Both keys follow box_no: a new form drops the text that was typed but
+        # not sent, a new container makes the page draw the box anew (a box that
+        # still has the cursor would keep showing the old text). See set_box().
+        box_no = st.session_state.get("box_no", 0)
+        with st.container(key=f"message_box_{box_no}"), st.form(f"analysis_form_{box_no}", clear_on_submit=False):
             if file_read:
                 text_cut = "file_truncated" if len(input_text) > MAX_INPUT_CHARS else None
                 st.success(T["file_uploaded"])
@@ -3668,11 +3700,7 @@ with st.container(key="card_input"):
                     # Not readable text (None): an error and no verdict, instead
                     # of judging the few letters that survive a wrong encoding.
                     # The error (or no_text, for an empty file) says to paste the
-                    # text into the box, so the box is shown, emptied once per
-                    # file: what it held before is not the text of this file.
-                    if st.session_state.get("file_without_text") != uploaded.file_id:
-                        st.session_state["file_without_text"] = uploaded.file_id
-                        st.session_state["main_input_text"] = ""
+                    # text into the box, so the box is shown.
                     unreadable = input_text is None and not st.session_state.get("main_input_text", "").strip()
                     if unreadable:
                         st.error(T["file_unreadable"])
@@ -3731,12 +3759,12 @@ with st.container(key="card_input"):
                               on_click=_fill_example, args=(ex_key,))
             st.selectbox(
                 T["demo"],
-                list(DEMO_TEXTS),
+                list(DEMO_KEYS),
                 index=None,
                 placeholder=T["demo_placeholder"],
                 key="demo_select",
                 on_change=apply_demo_change,
-                format_func=lambda k: T[DEMO_LABEL_KEYS[k]] if k in DEMO_LABEL_KEYS else k,
+                format_func=lambda k: T[DEMO_KEYS[k]] if k in DEMO_KEYS else k,
                 label_visibility="collapsed",
             )
 
@@ -3904,8 +3932,10 @@ if mode == "batch" and "batch_result" in st.session_state:
     bc1, bc2 = st.columns([1, 1])
     with bc1:
         st.markdown(f"**{T['batch_summary']}**")
-        for _col, (_word, _n) in zip(st.columns(3), _counts):
-            _col.metric(_word, _n)
+        with st.container(key="batch_counts"):
+            # bottom: the numbers stay in line when one label takes two lines
+            for _col, (_word, _n) in zip(st.columns(3, vertical_alignment="bottom"), _counts):
+                _col.metric(_word, _n)
         st.download_button(
             T["download_csv_results"],
             csv_safe_results_df.to_csv(index=False).encode("utf-8"),
@@ -3914,11 +3944,18 @@ if mode == "batch" and "batch_result" in st.session_state:
             width="stretch",
         )
     with bc2:
-        summary_df = pd.DataFrame(
-            {"Count": [n for _, n in _counts]},
-            index=[w for w, _ in _counts],
+        # Not st.bar_chart: it cuts a label at 100px ("Без явных пр…").
+        # Whole numbers on the scale: tickMinStep still gave 0.5 and 1.5 messages.
+        _top = max(_n for _, _n in _counts)
+        st.vega_lite_chart(
+            pd.DataFrame(_counts, columns=["word", "count"]),
+            {"mark": "bar", "encoding": {
+                "y": {"field": "word", "type": "nominal", "sort": None, "title": None, "axis": {"labelLimit": 200}},
+                "x": {"field": "count", "type": "quantitative", "title": None, "axis": {
+                    "format": "d", "values": list(range(0, _top + 1, max(1, -(-_top // 4))))}},
+            }},
+            height=220,
         )
-        st.bar_chart(summary_df, height=220)
     render_disclaimer()
 
 # =========================
@@ -4021,7 +4058,7 @@ def _model_probs(r):
 # =========================
 def _check_another():
     """'Check something else': empty box, old verdict gone, cursor in the box."""
-    st.session_state["main_input_text"] = ""
+    set_box("")
     st.session_state["demo_select"] = None  # else the same demo can't be picked again
     _clear_result()
     st.session_state["focus_input"] = True
