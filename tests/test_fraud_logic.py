@@ -7,11 +7,15 @@ time, which requires a live Streamlit script context and would make these
 tests slow/fragile. fraud_logic.py has zero such dependency, which is the
 whole point of having split it out.
 """
+import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import fraud_logic
 from fraud_logic import (
     extract_features,
     is_code_notification,
@@ -657,3 +661,39 @@ def test_code_notification_needs_both_a_code_and_a_warning():
     assert not is_code_notification("Никому не сообщайте пароль")      # no code
     assert not is_code_notification("")                               # empty input
     assert not is_code_notification(None)                             # None input
+
+
+# =========================
+# What people are shown: reasons and percent (never a model input)
+# =========================
+CAPITALS_CASES = json.loads((Path(__file__).parent / "fixtures" / "capitals_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("text, shown", CAPITALS_CASES)
+def test_many_capitals_reason_ignores_abbreviations(text, shown):
+    # the same cases run against the extension's port in detector.test.js
+    features, _ = extract_features(text)
+    assert ("uppercase_count" in fraud_logic.reason_keys(features, text)) is shown
+
+
+def test_capitals_stay_a_model_input():
+    # only the displayed reason changed: the feature still counts every capital
+    assert extract_features("Код из SMS")[0]["uppercase_count"] == 4
+
+
+@pytest.mark.parametrize("prob, shown", [(0.0, "0"), (0.004, "0"), (0.874, "87"), (0.994, "99"), (0.999, "99"), (1.0, "99")])
+def test_risk_percent_is_whole_and_never_100(prob, shown):
+    assert fraud_logic.risk_percent(prob) == shown
+
+
+@pytest.mark.parametrize("text, marked", [
+    ("служба безопасности банка.", ">банка</span>."), ("по вашему счету", ">счету</span>"),
+    ("назовите код, пожалуйста", ">код</span>,"),
+])
+def test_highlight_marks_whole_words(text, marked):
+    assert marked in highlight_text(text)
+
+
+def test_highlight_does_not_start_inside_a_word():
+    # "now" in "know": count_matches() does not count it either
+    assert "<span" not in highlight_text("Let me know")

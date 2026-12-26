@@ -11,7 +11,9 @@ android/app/src/main/assets/
                        (scripts/export_extension_model.py), the same numbers
                        in a form a phone reads fast, see pack()
   translit.json        tables and word lists of translit.py
-  rules.json           word lists, brands and domains of fraud_logic.py
+  rules.json           word lists, brands and domains of fraud_logic.py, and
+                       the greetings and function words that
+                       browser-extension/scorer.js never shows as suspicious
 android/app/src/test/resources/
   rules_golden.json    what fraud_logic's code-SMS and warning checks say
                        about the texts of browser-extension/tests/
@@ -21,9 +23,9 @@ android/app/src/test/resources/
                        agree on every one
 
 Run it after scripts/export_extension_model.py and after any change in
-fraud_logic.py or translit.py. The Kotlin code (EnsembleScorer.kt,
-FraudRules.kt, Translit.kt) is a port of the logic; only the data comes
-from here. The older, lighter model (char_model.tsv,
+fraud_logic.py, translit.py or that list in scorer.js. The Kotlin code
+(EnsembleScorer.kt, FraudRules.kt, Translit.kt) is a port of the logic; only
+the data comes from here. The older, lighter model (char_model.tsv,
 scripts/export_mobile_model.py) stays in the app as a fallback.
 """
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import base64
 import csv
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -117,6 +120,17 @@ def read_header(path: Path = ASSETS / "ensemble_model.bin") -> dict:
     return json.loads(data[4:4 + struct.unpack("<I", data[:4])[0]])
 
 
+def common_words() -> list[str]:
+    """COMMON_WORDS of the extension's scorer.js, the only copy written by
+    hand: string literals joined with "+" and split at spaces."""
+    src = (EXT / "scorer.js").read_text(encoding="utf-8")
+    block = re.search(r'const COMMON_WORDS = new Set\(\((.*?)\)\.split\(" "\)\);', src, re.S)
+    assert block, "COMMON_WORDS not found in browser-extension/scorer.js"
+    literals = re.findall(r'"([^"\\]*)"', block.group(1))
+    assert re.sub(r'"[^"\\]*"|[\s+]', "", block.group(1)) == "", "COMMON_WORDS is no longer plain strings"
+    return list(dict.fromkeys("".join(literals).split()))
+
+
 def rules() -> dict:
     return {
         "urgent_words": fl.urgent_words, "secret_words": fl.secret_words, "money_words": fl.money_words,
@@ -125,7 +139,7 @@ def rules() -> dict:
         "pressure_phrases": fl.pressure_phrases, "verification_service_words": fl.verification_service_words,
         "suspicious_domain_words": fl.suspicious_domain_words, "suspicious_zones": fl.suspicious_zones,
         "known_brands": fl.KNOWN_BRANDS, "confusables": fl.CONFUSABLES,
-        "official_sms_domains": fl.OFFICIAL_SMS_DOMAINS,
+        "official_sms_domains": fl.OFFICIAL_SMS_DOMAINS, "common_words": common_words(),
     }
 
 

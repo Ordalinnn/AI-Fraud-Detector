@@ -154,7 +154,7 @@ class MainActivity : Activity() {
                 val r = Scorer.get(this).analyze(t)
                 val fraud = store.sensitivity.warns(r)
                 result.text = buildString {
-                    append(getString(R.string.manual_result, Math.round(r.probability * 100),
+                    append(getString(R.string.manual_result, riskPercent(r.probability),
                         getString(if (fraud) R.string.verdict_fraud else R.string.verdict_safe)))
                     if (r.suspiciousWords.isNotEmpty()) append("\n").append(getString(R.string.words_label))
                         .append(" ").append(r.suspiciousWords.joinToString(", "))
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
         val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         for (a in alerts) {
             root.addView(TextView(this).apply {
-                text = "⚠️ ${Math.round(a.probability * 100)}% · ${a.app} · ${fmt.format(Date(a.time))}\n" +
+                text = "⚠️ ${riskPercent(a.probability)}% · ${a.app} · ${fmt.format(Date(a.time))}\n" +
                     a.text.replace('\n', ' ').take(120)
                 textSize = 15f
                 setPadding(0, px(8), 0, px(8))
@@ -219,7 +219,7 @@ class MainActivity : Activity() {
 
     private fun showAlert(a: Store.Alert) {
         val msg = buildString {
-            append(getString(R.string.alert_title, Math.round(a.probability * 100))).append("\n\n")
+            append(getString(R.string.alert_title, riskPercent(a.probability))).append("\n\n")
             append(a.app).append(":\n«").append(a.text).append("»\n\n")
             if (a.words.isNotEmpty()) append(getString(R.string.words_label)).append(" ")
                 .append(a.words.joinToString(", ")).append("\n\n")

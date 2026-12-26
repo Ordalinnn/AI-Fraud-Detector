@@ -16,12 +16,13 @@ isolated_cwd fixture) so the session_data/ and feedback.json files these
 tests create never touch the real project directory.
 """
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from translations import get_translations
+from translations import LANG_OPTIONS, get_translations
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -443,3 +444,61 @@ def test_advice_under_the_verdict_matches_its_colour(isolated_cwd):
     assert T["good_advice"] not in [i.value for i in at.info]
     assert not at.success
 
+
+def _html(at):
+    return "\n".join(m.value for m in at.markdown)
+
+
+def test_threshold_is_a_percentage_in_every_language(isolated_cwd):
+    # The specialists' panel said "Decision threshold 0.50" in one box and
+    # "50%" in the risk meter beside it.
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    _submit_message(at, "Срочно! Ваша карта заблокирована, отправьте код из SMS http://secure-login.xyz")
+    for lang in LANG_OPTIONS:
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        T = get_translations(lang)
+        page = _html(at)
+        assert f'<dt>{T["threshold"]}</dt><dd>50%</dd>' in page
+        assert f'{T["threshold"]}: <b>50%</b>' in page
+        slider = at.slider(key="threshold_slider")
+        assert slider.proto.format == "percent"
+        assert slider.value == 0.5, "only the display is a percentage"
+        assert "50%" in T["threshold_help"] and "0.5" not in T["threshold_help"]
+
+
+def test_actions_are_numbered_only_when_there_are_several(isolated_cwd):
+    # The red advice already says most actions. The one that was left stood
+    # there as "1" without a "2", and the cut to four actions was made before
+    # the repeated ones were taken out, so a fifth one could get lost.
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    T = get_translations(at.session_state["lang"])
+
+    _submit_message(at, "Здравствуйте, это служба безопасности банка. Срочно назовите код из SMS, "
+                        "чтобы отменить перевод, или откройте http://kaspi-login.xyz")
+    assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
+    assert f'<ol class="todo-list todo-one"><li>{T["act_pause"]}</li></ol>' in _html(at)
+
+    _submit_message(at, "Мама, я попал в аварию, срочно переведи деньги на карту, никому не говори")
+    assert at.session_state["last_result"]["risk_class"] in ("risk-high", "risk-critical")
+    page = _html(at)
+    assert f'<ol class="todo-list"><li>{T["act_relative"]}</li><li>{T["act_pause"]}</li></ol>' in page
+    assert 'class="todo-list todo-one"' not in page
+
+
+def test_page_style_does_not_wait_for_the_network():
+    # The site is shown without internet. The style block must not import
+    # anything, and the one web font is asked for with an exact address:
+    # Streamlit takes everything after the first colon as the address, so a
+    # fallback list there ends up inside "display=swap".
+    root = Path(APP_PATH).parent
+    app = (root / "app.py").read_text(encoding="utf-8")
+    css = app[app.index("<style>"):app.index("</style>")]
+    assert "@import url" not in css and "http" not in css.replace("http://www.w3.org/2000/svg", "")
+    config = tomllib.loads((root / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
+    name, _, address = config["theme"]["font"].partition(":")
+    assert name == "Golos Text"
+    assert address.endswith("&display=swap")
+    assert '--font: "Golos Text", "Source Sans",' in css  # Source Sans is served by Streamlit itself

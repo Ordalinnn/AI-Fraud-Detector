@@ -24,8 +24,10 @@ import struct
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
+import fraud_logic
 import fraud_model as fm
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -190,3 +192,17 @@ def test_the_list_holds_only_what_the_model_needs():
     Recorder(stream).load()
     Recorder(stream).load()
     assert used == set(fm._SITE_MODEL_CLASSES)
+
+
+def test_lr_contributions_add_up_to_the_models_own_score():
+    """The specialists' table once multiplied raw values by weights meant for
+    standardised ones (402.64 for the length of an ordinary message)."""
+    model = fm.read_site_model()[1]["model"]
+    text = "Здравствуйте, это служба безопасности банка. Срочно назовите код из SMS."
+    features = fraud_logic.extract_features(text)[0]
+    rows = fm.lr_contributions(model, features)
+    assert [r[0] for r in rows] == list(model.base.columns_) and len(rows) == len(features)
+    log_odds = sum(r[4] for r in rows) + model.base.models["lr"].named_steps["clf"].intercept_[0]
+    prob = float(model.score([text], pd.DataFrame([features]))["lr"][0])
+    assert 1 / (1 + np.exp(-log_odds)) == pytest.approx(prob, abs=1e-12)
+    assert max(abs(r[4]) for r in rows) < 20

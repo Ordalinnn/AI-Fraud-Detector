@@ -14,6 +14,7 @@ class MistakesTest {
         assertEquals(0, a.label)
         assertEquals("ru", a.language)
         assertEquals("app: WhatsApp: model said fraud 71%", a.source)
+        assertEquals("the percentage the person saw", "x: model said fraud 99%", Mistakes.makeEntry("a", true, 0.9999, "x").source)
         assertEquals(1, Mistakes.makeEntry("Сіздің картаңыз бұғатталды", false, 0.2, "x").label)
         assertEquals("kk", Mistakes.detectLanguage("Сіздің картаңыз"))
         assertEquals("en", Mistakes.detectLanguage("Your parcel"))

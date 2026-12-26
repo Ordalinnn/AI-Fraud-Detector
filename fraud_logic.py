@@ -459,18 +459,57 @@ def advice_key(prob, threshold=0.5):
     return {"low": "good_advice", "mid": "mid_advice"}.get(level, "bad_advice")
 
 def risk_percent(prob):
-    """The risk percentage as shown to people, e.g. "87.3": one decimal, at
-    most 99.9 (no model is that certain). The browser extension formats it
-    the same way (detector.js riskPercent), so both show the same number."""
-    return f"{min(prob * 100, 99.9):.1f}"
+    """The risk percentage as shown to people, e.g. "87": a whole number,
+    never 100 (no model is certain). The browser extension and the phone page
+    format it the same way (detector.js riskPercent), so all show one number."""
+    return str(int(min(99, round(prob * 100))))
+
+# =========================
+# REASONS SHOWN TO PEOPLE
+# =========================
+# Near-always non-zero for any message, so never a reason.
+NOT_A_REASON = {"text_length", "word_count", "avg_word_length"}
+# digit_count, exclamation_count and url_count are raw counts, not word-list
+# matches: "> 0" is too low a bar for labels that say "many" or "multiple".
+REASON_THRESHOLDS = {"digit_count": 8, "exclamation_count": 2, "url_count": 2}
+CAPITALS_MIN_WORD = 5      # shorter words may be plain abbreviations: SMS, OLX, ПИН, ИИН
+CAPITALS_MIN_COUNT = 5
+CAPITALS_MIN_SHARE = 0.3   # ordinary text with capitalised names stays well below
+
+
+def many_capitals(text):
+    """True if the message really is written in capitals ("СРОЧНО ОПЛАТИТЕ"),
+    not if it only has sentence starts, names and abbreviations. Decides when
+    the reason is SHOWN; the models keep reading uppercase_count as before."""
+    words, word = [], []
+    for ch in prepare_text(text) + " ":
+        if ch.isalpha():
+            word.append(ch)
+        elif word:
+            words.append(word)
+            word = []
+    letters = [ch for w in words if len(w) >= CAPITALS_MIN_WORD for ch in w]
+    capitals = sum(ch.isupper() for ch in letters)
+    return capitals >= CAPITALS_MIN_COUNT and capitals >= CAPITALS_MIN_SHARE * len(letters)
+
+
+def reason_keys(features, text):
+    """The features worth telling a person about, in extract_features order:
+    one rule for the site and (ported in detector.js
+    explain()) the extension and the phone page."""
+    return [k for k, v in features.items()
+            if v > 0 and k not in NOT_A_REASON
+            and (many_capitals(text) if k == "uppercase_count" else v >= REASON_THRESHOLDS.get(k, 1))]
 
 # =========================
 # TEXT HIGHLIGHTING
 # =========================
 def _compile_word_pattern(words):
-    """One alternation regex per category, longest phrases first so they win over substrings."""
+    """One alternation regex per category, longest phrases first so they win over substrings.
+    Starts at a word start, like count_matches(), and runs to the end of the
+    word: the lists hold stems, and "банка" is marked whole, not "банк|а"."""
     escaped = sorted((re.escape(w) for w in words if w), key=len, reverse=True)
-    return re.compile("|".join(escaped), flags=re.IGNORECASE) if escaped else None
+    return re.compile(r"\b(?:" + "|".join(escaped) + r")\w*", flags=re.IGNORECASE) if escaped else None
 
 HIGHLIGHT_PATTERNS = [
     (_compile_word_pattern(pressure_phrases), "hl-pressure"),

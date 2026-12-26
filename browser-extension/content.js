@@ -17,6 +17,7 @@
   const MAX_CHARS = 4000;
   const DEBOUNCE_MS = 400;
   const BATCH = 40;
+  const LETTER = /[\p{L}\p{N}]/u;
   const CHECKED = "afdChecked"; // dataset key -> data-afd-checked
 
   // Outgoing messages are checked too: a forwarded scam gets the label, and
@@ -82,6 +83,7 @@
       const low = n.data.toLowerCase();
       for (const w of wanted) {
         for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) {
+          if (LETTER.test(low[i - 1] || "") || LETTER.test(low[i + w.length] || "")) continue; // part of a longer word
           const r = doc.createRange();
           r.setStart(n, i);
           r.setEnd(n, i + w.length);

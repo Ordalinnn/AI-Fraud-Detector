@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "android" / "app" / "src" / "main"
 RESULTS = ROOT / "reports" / "android_model" / "results.json"
 sys.path.insert(0, str(ROOT / "scripts"))
-from build_android_model import read_header  # noqa: E402
+from build_android_model import common_words, read_header  # noqa: E402
 
 
 def test_app_files_are_up_to_date():
@@ -44,6 +44,38 @@ def test_sensitivity_labels_show_the_measured_numbers(values):
         jury, sms = report["jury"], report["sms"]
         assert caught == round(100 * jury[setting]["B"]["caught"] / jury["scams"]), text
         assert false_alarms == round(1000 * sms[setting]["B"]["false_alarms"] / sms["ordinary"]), text
+
+
+def test_every_percentage_in_the_app_goes_through_one_rule():
+    """fraud_logic.risk_percent on the phone: RiskPercentTest.kt compares the
+    results, this checks that no screen, notification or export counts its own
+    (they once showed 100 % where the site says 99 %)."""
+    code = {p.name: p.read_text(encoding="utf-8") for p in (APP / "java").rglob("*.kt")}
+    rule = code.pop("RiskPercent.kt")
+    assert "fun riskPercent(probability: Double): Int = minOf(99, Math.rint(probability * 100).toInt())" in rule
+    rest = "\n".join(code.values())
+    assert not re.findall(r".*(?:\* *100(?:\.0)?\b|Math\.round|roundTo(?:Int|Long)).*", rest)
+
+    shown = re.findall(r"\$\{((?:[^{}]|\{[^{}]*\})*)\}%", rest)  # "${...}%" in a text
+    # texts of strings.xml with a number and a percent sign, and what the code puts there
+    xml = (APP / "res" / "values" / "strings.xml").read_text(encoding="utf-8")
+    names = re.findall(r'name="(\w+)"[^>]*>[^<]*%1\$d%%', xml)
+    assert set(names) == {"alert_title", "manual_result"}
+    for name in names:
+        uses = re.findall(rf"R\.string\.{name}\b,?\s*(.*)", rest)
+        assert uses, name
+        shown += uses
+    assert len(shown) == 5 and all(s.startswith("riskPercent(") for s in shown), shown
+
+
+def test_greetings_are_left_out_of_the_apps_suspicious_words():
+    """The app's list is the extension's (EnsembleScorerTest.kt checks that it
+    is used); a change in scorer.js alone fails test_app_files_are_up_to_date."""
+    words = json.loads((APP / "assets" / "rules.json").read_text(encoding="utf-8"))["common_words"]
+    assert words == common_words() and len(words) == len(set(words)) > 200
+    assert {"здравствуйте", "привет", "пожалуйста", "это", "из", "сәлеметсіз", "сәлем", "үшін", "hello", "dear", "the"} <= set(words)
+    # real warning signs must stay visible
+    assert not {"код", "назовите", "срочно", "карта", "кодты", "code", "verify"} & set(words)
 
 
 def test_every_language_has_every_text():

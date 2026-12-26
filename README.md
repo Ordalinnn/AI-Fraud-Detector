@@ -31,12 +31,12 @@ An AI-powered prototype that detects fraud and scam patterns in SMS messages, ch
 
 You paste in a suspicious message (or upload a file, or a whole spreadsheet of messages), and the app tells you:
 
-- **How likely it is to be fraud** (a 0–100% risk score)
+- **How likely it is to be fraud** (a risk percentage, never above 99%)
 - **Why** — which specific words, phrases, or link patterns triggered the score
 - **What to do about it** — plain-language advice that matches the coloured risk level (it never calls a message "safe": a low score only means no clear signs were found)
-- **How confident the system is** — whether its six underlying models agree or disagree with each other
+- **Whether its six models agree** with each other (agreement is not a guarantee: the tool can still be wrong)
 
-It's designed to be understandable by anyone, not just technical users — above all the people most targeted by these scams, who are often 45 or older. The first screen is the text box itself (empty, with a placeholder), a large "Check the message" button, three example messages and a list of ten more demos (each fills the box only when picked); there is no sidebar. The result reads top-down: one verdict card (icon, word and a plain sentence — "DANGER", "CAUTION" or "No clear signs" — with the risk as a whole percentage), "What to do now" (the advice for that level, then numbered steps for what was found), "Why" (the reasons and the marked-up message), and the feedback buttons; "My checks" lists past checks below. Model internals (exact score, threshold, per-model scores, risk meter, weights, reports) are in a folded "For specialists" section, and the project's numbers for the jury in a folded "About the project" section. Body text is 17px, the message box 18px and the button 56px high. See [`design-system/ai-fraud-detector/MASTER.md`](design-system/ai-fraud-detector/MASTER.md) for the "Calm guardian" design system.
+It's designed to be understandable by anyone, not just technical users — above all the people most targeted by these scams, who are often 45 or older. The first screen is the text box itself (empty, with a placeholder), a large "Check the message" button, three example messages and a list of ten more demos (each fills the box only when picked); there is no sidebar. The result reads top-down: one verdict card (icon, word and a plain sentence — "DANGER", "CAUTION" or "No clear signs" — with the risk as a whole percentage), "What to do now" (the advice for that level, then numbered steps for what was found), "Why" (the reasons and the marked-up message), and the feedback buttons; "My checks" lists past checks below. Model internals (threshold, per-model scores, risk meter, weights, reports) are in a folded "For specialists" section, and the project's numbers for the jury in a folded "About the project" section. Body text is 17px, the message box 18px and the button 56px high. See [`design-system/ai-fraud-detector/MASTER.md`](design-system/ai-fraud-detector/MASTER.md) for the "Calm guardian" design system.
 
 ## How it works
 
@@ -44,7 +44,7 @@ It's designed to be understandable by anyone, not just technical users — above
 Input text
     │
     ▼
-extract_features()  →  20 hand-engineered features
+extract_features()  →  25 hand-engineered features
     │                   (urgency/secrecy/money/threat word counts,
     │                    link presence, domain reputation, brand
     │                    impersonation, text statistics...)
@@ -81,7 +81,7 @@ The pure detection logic (feature extraction, rule boosting, domain/brand checks
 - Domain analysis: flags suspicious keywords, TLDs, long/numeric domains, and brand impersonation (e.g. `kaspi-login.xyz` flagged as impersonating `kaspi.kz`, while the real `kaspi.kz` is *not* flagged)
 
 **Trust & feedback**
-- A model-agreement indicator (do all 6 models agree, or should you double-check manually?)
+- A model-agreement indicator (do all 6 models agree? agreement is not a guarantee)
 - "Was this result accurate?" feedback buttons, logged locally for future dataset improvements
 - A Methodology / Model Card section: dataset composition, model architecture, honest limitations, and privacy notes
 - **Optional Deep AI Analysis**: an opt-in button that sends the message to Claude (Anthropic's API) for a genuine reasoning-based second opinion — not keyword matching, actual language understanding of tactics and intent. Unlike the rest of the app, this specific feature sends text to a third-party server, so it's clearly labeled, rate-limited to one call per 15 seconds per session, and only runs when you click it. Requires an `ANTHROPIC_API_KEY` — see [Configuration](#configuration) below; without one, the section is simply not shown (visitors never see a configuration message), and the rest of the app is unaffected.
@@ -119,13 +119,14 @@ translations.py                KZ/RU/EN UI strings. Validates at import time tha
                                fails loudly at startup instead of silently as a runtime
                                KeyError the first time a user picks that language.
 fraud_model.py                The 6 base models + stacker, hyperparameters, template grouping,
-                               real-message loaders. Shared by app.py, the evaluation and tests.fraud_eval.py                 Offline evaluation toolkit (dataset loader, metrics, McNemar,
+                               real-message loaders. Shared by app.py, the evaluation and tests.
+fraud_eval.py                 Offline evaluation toolkit (dataset loader, metrics, McNemar,
                               cluster bootstrap, calibration, threshold costs).
 deep_analysis.py              Optional Claude second opinion: injection-hardened prompt,
                               response handling, cooldown (no Streamlit, unit-tested).
 scripts/run_jury_evaluation.py  Reproduces every number in reports/jury_evaluation/.
 scripts/prepare_external_data.py  Splits the real UCI SMS corpus into train sample / holdout.
-scripts/eval_obfuscation.py   Disguised scams before/after normalization -> reports/obfuscation/.
+scripts/eval_obfuscation.py   Disguised scams before/after normalization -> reports/obfuscation_<date>/.
 scripts/eval_latin_script.py  Latin-letter copies of the test sets, with/without translit.py
                                -> reports/latin_script/ (copies: scripts/translit_copies.py).
 scripts/eval_calibration.py   Is the risk percentage honest (nested CV)? -> reports/calibration/.
@@ -137,7 +138,7 @@ scripts/analyze_user_study.py Result of the user study -> reports/user_study/.
 scripts/eval_conversation_window.py  Tested (not shipped) idea: several messages together.
 docs/user_study/              Messages, sheets (cards.pdf) and protocol for the user study.
 data/external/                Real UCI SMS: full corpus, 400-message train sample, holdout.
-data/real/                    Template for the team's own collected KZ/RU real messages.
+data/real/                    "This is a mistake" exports; real messages are collected in eval/real_world/.
 data/schemes/                 Kazakhstan scam schemes + genuine look-alikes (training), 3 tests incl. 30 news quotes
                               and 116 anti-fraud warnings / look-alike scams (warnings_check.csv).
 reports/jury_evaluation/      Results, charts and the defense report (Russian).
@@ -198,7 +199,7 @@ Everything works out of the box with no configuration. The one optional piece is
 2. Copy [`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example) to `.streamlit/secrets.toml` and paste your key in. That file is gitignored — never commit a real key.
 3. On Streamlit Community Cloud, don't upload a secrets file at all — set `ANTHROPIC_API_KEY` under your app's **Settings → Secrets** in the dashboard instead.
 
-Without a key configured, the button simply explains it isn't set up yet — nothing else in the app is affected.
+Without a key configured, the section is simply not shown — nothing else in the app is affected.
 
 ## Running the tests
 
@@ -262,7 +263,7 @@ A self-contained Chrome/Edge extension in [`browser-extension/`](browser-extensi
 - **+407 family messages and "mum, it's me" scams** ([`data/family/`](data/family/), built by [`scripts/make_family_messages.py`](scripts/make_family_messages.py)): everyday RU/KZ family chat that uses the words scams use — "привет", "пожалуйста", "сегодня", "срочно позвони", shopping, lifts, a plumber's phone number, money paid back or sent for groceries (230 safe) — and the same openers with what makes a scam: money to a card or number now, a new number or page, "don't call, don't tell", an accident, police or hospital, a courier for cash, the code from an SMS, "I sent you money by mistake, send it back", a bill or gift link (177 fraud). Added because a child's text "Мама, привет! Я сегодня задержусь на тренировке, приду к восьми. Купи, пожалуйста, хлеб." scored 61 % (high risk) and "Мам, срочно перезвони… по поводу дачи" 90 %. On 70 family messages written separately ([`data/family/family_test.csv`](data/family/family_test.csv), never trained on): **false alarms 2/42 → 0/42** (61 % → 0.3 %, 90 % → 32 %), relative-in-trouble scams caught 24/24 → 24/24; over 10 group splits 96.70% → 96.88%, but the jury's 282-message split 96.1% → 95.0% (3 borderline English safe messages now flagged); news written scams 9 → 10/15, call phrases 12 → 11/13, real government SMS false alarms 1/2 → 0/2; real English messages 12 → 8 false alarms of 2,242 — see [`reports/family/REPORT_RU.md`](reports/family/REPORT_RU.md).
 - **Tried, not added: remote access and card rental** ([`data/schemes/remote_access_train.csv`](data/schemes/remote_access_train.csv), built by [`scripts/make_remote_access_messages.py`](scripts/make_remote_access_messages.py)): a fake bank or support "specialist" asking to install AnyDesk/RustDesk/TeamViewer or to turn on screen sharing, and renting out a bank card, with genuine look-alikes (screen sharing at work and school, IT staff, rent ads, salary to a card). On 60 RU/KZ messages written first ([`data/schemes/remote_access_test.csv`](data/schemes/remote_access_test.csv)) the live model catches 22/28 such scams with 3/28 false alarms. Training on the file gave 25/28 with 0/28, but in all 11 versions tried the model caught fewer of the scam messages quoted in Kazakhstan news (over 5 other model seeds 10.8 → 8.6 of 15), so by the selection rule written in advance the file is **not** in training — see [`reports/remote_access/REPORT_RU.md`](reports/remote_access/REPORT_RU.md).
 - **Anti-fraud warnings get a note, not a new verdict.** Police, bank and school warnings ("МВД предупреждает: никогда не сообщайте код из SMS") use the scam vocabulary, so the model flags 47 of 58 hand-written ones — and also catches 56 of 58 scams that open the same way ("Осторожно, мошенники! …назовите код нашему специалисту"). A rule that marked warnings as safe let through 5 of 10 fresh look-alike scams it had not been tuned on, turning caught scams into misses, so it was dropped. Instead [`fraud_logic.has_warning_language`](fraud_logic.py) only spots warning language and the site, the extension, the phone page and the pilot bot keep the score and add the one test that does tell them apart: a real warning asks for nothing (no transfer, code, link, app or call). The note appears on 54/58 warnings and on none of the ~5,500 labelled messages in this repository — see [`reports/warnings/REPORT_RU.md`](reports/warnings/REPORT_RU.md) and [`data/schemes/warnings_check.csv`](data/schemes/warnings_check.csv).
-- **Stacked 6-model ensemble**: Logistic Regression, Random Forest, Gradient Boosting (on the 20 hand-engineered features), TF-IDF + Multinomial Naive Bayes and character n-grams + Logistic Regression (on raw text), plus a one-hidden-layer neural network on the same character n-grams, all combined by a logistic-regression stacker — see [`fraud_model.py`](fraud_model.py).
+- **Stacked 6-model ensemble**: Logistic Regression, Random Forest, Gradient Boosting (on the 25 hand-engineered features), TF-IDF + Multinomial Naive Bayes and character n-grams + Logistic Regression (on raw text), plus a one-hidden-layer neural network on the same character n-grams, all combined by a logistic-regression stacker — see [`fraud_model.py`](fraud_model.py).
 - **Neural network member (branch `neural-mlp-member`, 31.10.2026)**: a one-hidden-layer MLP (16 ReLU units) on the 5,000 most informative character n-grams, the 6th stacker input. Chosen out-of-fold on the training part only ([`scripts/select_neural_member.py`](scripts/select_neural_member.py)); full 5-vs-6 comparison, including where it is worse (real English SMS false alarms 7 → 10 of 2,242): [`reports/neural_member/REPORT_RU.md`](reports/neural_member/REPORT_RU.md).
 - **Evaluation**: every accuracy number in the app (the folded "For specialists" section) comes from one template-grouped held-out test, the same for every model: the jury's 282 hand-written messages, which stay fixed when training data is added (real SMS, bank notifications, the Kazakhstan-schemes and the family-messages files are training-only). The full jury evaluation (same-test comparison with McNemar tests, per-language metrics, never-seen scam types, real messages, calibration and threshold costs) is reproducible with `python scripts/run_jury_evaluation.py`; results and charts are in [`reports/jury_evaluation/`](reports/jury_evaluation/). To test on your own collected messages: `python scripts/run_jury_evaluation.py --real data/real/your_file.csv` (columns `text,label[,language]`, template in [`data/real/`](data/real/)).
 
@@ -270,7 +271,7 @@ A self-contained Chrome/Edge extension in [`browser-extension/`](browser-extensi
 
 Scammers write "к0д", mix Latin look-alike letters into Russian words ("зaблoкирoвана"), spell words out ("к о д ы") or insert invisible characters so that filters don't recognise the words. [`text_normalize.py`](text_normalize.py) undoes this before any model reads a message, identically on the site, in the Android app and in the extension (one golden file of 352 texts, 0 differences across Python, Kotlin and JavaScript). Domains are still read from the original text, so a look-alike domain ("kаspi.kz" with a Cyrillic "а") stays flagged, and disguised text is shown to the user as a warning sign of its own.
 
-On the jury's test split, scam messages disguised by a program ([`scripts/eval_obfuscation.py`](scripts/eval_obfuscation.py), [report](reports/obfuscation/REPORT_RU.md)): Latin look-alikes 73% → 93% caught, invisible characters 81% → 93%, spelled-out words 83% → 93%, fullwidth characters 46% → 93%, all together 68% → 93%; accuracy and false alarms on ordinary messages unchanged. Digits for letters other than 0 ("3" for "з") are deliberately not undone (it would break real numbers) and remain a gap.
+On the jury's test split, scam messages disguised by a program ([`scripts/eval_obfuscation.py`](scripts/eval_obfuscation.py), run on 23.12.2026; the [October report](reports/obfuscation/REPORT_RU.md) is about the earlier 5-model system; shipped 6-model recipe, trained without the test messages, one split, one seed): Latin look-alikes 67% → 95% caught, invisible characters 78% → 95%, spelled-out words 90% → 94%, fullwidth characters 45% → 95%, all together 65% → 95%. Accuracy on undisguised messages stays 95.0%, with one more false alarm on the test (6 → 7 of 152) and on real SMS (8 → 9 of 2,242). Digits for letters other than 0 ("3" for "з") are deliberately not undone (it would break real numbers) and remain a gap: 87% caught.
 
 ## Russian and Kazakh written in Latin letters
 
@@ -306,4 +307,4 @@ This is an educational prototype, not a certified security product:
 
 ## License
 
-Copyright © 2026 Ordalin Nurassyl. **All rights reserved** — this is not an open-source licence. The repository is public so the project can be viewed, evaluated and its results reproduced; any other use of the code, the trained models or the project's datasets needs the copyright holder's written permission. See [`LICENSE`](LICENSE). Third-party data (UCI SMS Spam Collection, CC BY 4.0) and libraries keep their own licences.
+Copyright © 2026 Ordalin Nurassyl. **All rights reserved** — this is not an open-source licence. The repository is public so the project can be viewed, evaluated and its results reproduced; any other use of the code, the trained models or the project's datasets needs the copyright holder's written permission. See [`LICENSE`](LICENSE). Third-party data (UCI SMS Spam Collection, CC BY 4.0), the Kazakh speech model (Apache-2.0, [`models/licenses/`](models/licenses/whisper-base-kk-ct2/)) and libraries keep their own licences.

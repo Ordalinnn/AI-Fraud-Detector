@@ -1,0 +1,10 @@
+# Generated model / golden JSON files are compared byte-for-byte with what
+# the build scripts write (LF line endings). Without this, a Windows checkout
+# with core.autocrlf=true rewrites them as CRLF and tests such as
+# tests/test_android_model.py::test_app_files_are_up_to_date fail although
+# nothing is out of date.
+*.json text eol=lf
+# The Android model and its golden texts (.tsv). JavaScript tests read them too
+# and split them by "\n": with CRLF every last column ends in "\r", so the
+# model's "normalize" switch is not recognised and the comparison fails.
+android/**/*.tsv text eol=lf

@@ -1,0 +1,11 @@
+text,label,language,scam_category,channel,date_month,source,consent
+"SYNTHETIC test row: your card is blocked, confirm the code at http://bank-check.example/x",scam,en,bank_card,sms,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC test row: the parcel is waiting, pay the fee at http://parcel-fee.example",scam,en,delivery_gov_relative,sms,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: карта заблокирована, назовите код из СМС",scam,ru,bank_card,call-transcript,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: вложите 50 000 и получите доход 30% в неделю",scam,ru,investment_crypto_job,telegram,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: картаңыз бұғатталды, кодты жіберіңіз",scam,kk,bank_card,whatsapp,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: I miss you, can you send money for my ticket",scam,mixed,romance,telegram,2026-12,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC test row: see you at 5 near the school",legit,en,,sms,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: купи хлеб по дороге домой",legit,ru,,whatsapp,2026-11,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: ертең сабақ сағат 9-да басталады",legit,kk,,telegram,2026-12,SYNTHETIC - invented for unit tests,own
+"SYNTHETIC тест: ваш заказ доставлен в пункт выдачи",legit,ru,,sms,2026-12,SYNTHETIC - invented for unit tests,own

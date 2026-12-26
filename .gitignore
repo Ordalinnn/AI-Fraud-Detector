@@ -7,6 +7,7 @@ feedback.json
 __pycache__/
 *.pyc
 .venv/
+.venv312/
 venv/
 
 # Streamlit
@@ -27,6 +28,10 @@ data/voice/**/*.ogg
 data/voice/**/*.opus
 data/voice/**/*.webm
 
+# Voice models copied into the project by prepare_offline_demo.py --bundle
+# (over GitHub's 100 MB file limit); the text model in models/ stays in git
+/models/voice/
+
 # Android build output
 android/.gradle/
 android/build/
@@ -39,3 +44,14 @@ browser-extension/node_modules/
 # Testers' raw "this is a mistake" exports (may contain personal data until
 # anonymised); scripts/import_mistakes.py writes data/real/collected_mistakes.csv
 data/real/mistakes/
+# Filled-in message files: same rule as below, git add -f only after review
+data/real/*.csv
+!data/real/team_real_messages_TEMPLATE.csv
+
+# Real-world evaluation (eval/real_world/README.md): raw collected messages
+# never go to git; anonymised files only after a two-person review (git add -f).
+# Only the empty folders are tracked, through .gitkeep.
+eval/real_world/raw/*
+!eval/real_world/raw/.gitkeep
+eval/real_world/data/*
+!eval/real_world/data/.gitkeep

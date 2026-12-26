@@ -29,12 +29,12 @@
 | Accent (primary button, focus ring, links, selected states only) | `--accent` | `#4338CA` | 7.9:1 on white, white on accent 7.9:1 |
 | Accent hover | `--accent-hover` | `#3730A3` | — |
 | Accent soft (selected language pill) | `--accent-soft` | `#EEF0FF` | accent text on it 7.0:1 |
-| Font stack | `--font` | `"Golos Text", Inter, system-ui, …` | — |
+| Font stack | `--font` | `"Golos Text", "Source Sans", Inter, system-ui, …` | — |
 | Radii | `--radius-sm / -md / -lg` | `12px / 16px / 24px` | — |
 | Shadows | `--shadow-sm / -md` | `rgba(23,23,26,.04–.06)`, low and soft | — |
 | Easing | `--ease` | `cubic-bezier(.2,.8,.2,1)` | — |
 
-`config.toml [theme]` sets `primaryColor` and `linkColor` to `#4338CA`, `backgroundColor` to `#F6F4EF`, `secondaryBackgroundColor` to `#EFECE5`, `textColor` to `#17171A`, `borderColor` to `#E2DED5`, `baseRadius`/`buttonRadius` to `12px` and `baseFontSize` to `17`. It sets the same Golos Text font, and green/orange/yellow/red/blue alert colours equal to the risk tokens below. The theme is light only (`base = "light"`). The app has no sidebar (see Layout); the white `[theme.sidebar]` values are only a fallback.
+`config.toml [theme]` sets `primaryColor` and `linkColor` to `#4338CA`, `backgroundColor` to `#F6F4EF`, `secondaryBackgroundColor` to `#EFECE5`, `textColor` to `#17171A`, `borderColor` to `#E2DED5`, `baseRadius`/`buttonRadius` to `12px` and `baseFontSize` to `17`. It also loads the Golos Text font (the only place that does), and green/orange/yellow/red/blue alert colours equal to the risk tokens below. The theme is light only (`base = "light"`). The app has no sidebar (see Layout); the white `[theme.sidebar]` values are only a fallback.
 
 ### Risk colours — verdicts only
 
@@ -63,7 +63,7 @@ They never appear on buttons, links or decoration.
 
 ## Typography
 
-- **One family:** Golos Text 400/500/600/700 (Google Fonts, `display=swap`), falling back to Inter and then system-ui. It covers every Kazakh letter (ә ғ қ ң ө ұ ү һ і) and Russian Cyrillic. Check any replacement font for these letters before adopting it.
+- **One family:** Golos Text 400/500/600/700 (Google Fonts, `display=swap`, loaded by `config.toml` only). Without internet everything falls back to Source Sans, which Streamlit serves itself, then to Inter and system-ui. Never `@import` a font in the style block. It covers every Kazakh letter (ә ғ қ ң ө ұ ү һ і) and Russian Cyrillic. Check any replacement font for these letters before adopting it.
 - **Base:** 17px, line-height 1.55 (`.stApp`; `baseFontSize = 17` in `config.toml`).
 - **Readability floor for the main column** (most visitors are 45+; it came from `main`'s "older visitors" change and is kept in the "Readability floor" CSS block): body and alert text 17px / 1.6, widget labels 16/600, expander summaries 16px, captions and the outcome disclaimer 15px, the message box 18px, the "Проверить сообщение" button 18/700 at 56px high, the verdict word 30px (26px on phones). **No visitor-facing text below 15px** (legend chips, history time and footer included). Only the folded specialist and "О проекте" content (summary-row labels, accuracy rows, meter scale, badges, stat labels) uses 12–14px.
 - **Scale in use:**
@@ -85,7 +85,7 @@ They never appear on buttons, links or decoration.
 
   Anything below 16px makes iOS Safari zoom the page on focus.
 - **Numbers** use `font-variant-numeric: tabular-nums` (metrics, dataframes, verdict score, accuracy bars, meter).
-- **Every percentage in the main flow is a whole number.** People see the risk as "N%" via `risk_score_100()`, which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables and TXT report also use whole numbers. The exact score, `risk_percent()` (one decimal, capped at 99.9), appears once, in the "Для специалистов" summary row, so it can be compared with the extension's number for the same text; the JSON export keeps raw decimals.
+- **Every percentage in the main flow is a whole number.** People see the risk as "N%" via `risk_score_100()` (a wrapper of `fraud_logic.risk_percent()`), which is capped at 99 because no model is certain. The meter, accuracy bars, model chart, history/batch tables, TXT report and the "Для специалистов" summary row also use whole numbers, the same ones the extension and the phone page show for the same text. The decision threshold is shown as a percentage too ("50%", never "0.50"). Only the JSON export keeps raw decimals.
 
 ---
 
@@ -105,7 +105,7 @@ The main column is centred with `.block-container { max-width: 820px }` (about 7
    Voice mode shows the recorder only when speech-to-text is installed. Otherwise it shows one calm info line pointing to the text box. File mode adds `txt_file_uploader`; batch mode swaps in the CSV form (`batch_file_uploader`).
 3. **Result** (after a check; before one, a dashed empty-state hint):
    1. the **verdict card**;
-   2. **"Что делать сейчас"**: first the advice for the level from `fraud_logic.advice_key()` (`st.error` for high/critical, `st.warning` for mid, `st.info` for low; never `st.success`), then the numbered actions from `advice_actions()` minus any the advice already says (`ADVICE_SAYS`; no list at all for a genuine-looking bank code SMS, whose note says what to do), then at most one note (`code_notification_note` for a genuine-looking bank code SMS, else `warning_language_note`), then the outcome disclaimer (`render_disclaimer()`, 15px muted);
+   2. **"Что делать сейчас"**: first the advice for the level from `fraud_logic.advice_key()` (`st.error` for high/critical, `st.warning` for mid, `st.info` for low; never `st.success`), then the numbered actions from `advice_actions()` minus any the advice already says (`ADVICE_SAYS`; a single remaining action is a card without a number, `.todo-one`; no list at all for a genuine-looking bank code SMS, whose note says what to do), then at most one note (`code_notification_note` for a genuine-looking bank code SMS, else `warning_language_note`), then the outcome disclaimer (`render_disclaimer()`, 15px muted);
    3. **"Почему так"**: up to 4 plain reasons in the current language, the flagged domains, and the highlighted message with a legend of only the categories present;
    4. **feedback**, one quiet bordered row (`fb_row`): "Результат был точным?" plus the small "Да, верно / Нет, ошибка" kept side by side (`fb_answers`), with the privacy caption (`feedback_privacy_note`) under it;
    5. **"Проверить другое" / "Отправить близкому"** (`next_row`): a pair of equal buttons, side by side when there is room, stacked on a phone (WhatsApp share of the verdict only, never the message);
@@ -113,9 +113,9 @@ The main column is centred with `.block-container { max-width: 820px }` (about 7
 4. **"Мои проверки":** history as its own section, visible before the first check with a friendly empty state. It is a **compact list** (`.hist-list`) that fits 375px, newest first, last 20: verdict icon + word in the risk colour, "N%", short time "dd.mm HH:MM", and the start of the text. Each entry stores `LevelKey`, so its word follows a language switch (older entries derive it from the stored risk). It offers a CSV download (every stored field) and "Clear", as a pair.
 5. **"Установить на телефон":** its own section, with the "easiest way" line and an expander holding Android / iPhone / Computer tabs. It is the only way in (`show_install_instructions` still opens the expander).
 6. **"Для специалистов / О модели"** (collapsed expander), which holds every model internal:
-   - the decision threshold (default 0.5), the model fingerprint and held-out accuracy bars (with the "~2% is noise" caption);
+   - the decision threshold (default 0.5, shown as "50%"), the model fingerprint and held-out accuracy bars (with the "~2% is noise" caption);
    - for the current result:
-     - a four-cell summary row (`.tech-stats`): exact score (`risk_percent()`), number of signs, threshold, number of stacked models;
+     - a four-cell summary row (`.tech-stats`): the same whole-number score as the verdict (`risk_percent()`, at most 99), number of signs, threshold, number of stacked models;
      - the risk meter, the per-model chart and model agreement;
      - the domain analysis, LR feature contributions and RF importances;
      - the learned vocabulary (`+` / `−` chips), the feature vector and text stats;

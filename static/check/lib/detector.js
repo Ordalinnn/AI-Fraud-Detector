@@ -561,26 +561,25 @@ const EXPLAIN_KEYS = [
   "urlCount"
 ];
 
-// digitCount/exclamationCount/uppercaseCount are raw character counts, not
-// keyword-list matches - a bare ">0" bar is too low for them: virtually
-// every message has >=1 uppercase letter just from starting a sentence, and
-// most ordinary messages mention at least one number (a price, a time), which
-// contradicts their own reasonLabels wording ("many numbers", "many
-// uppercase letters" - see i18n.js). urlCount is similar: its own label says
-// "Multiple links were detected", which a single link would contradict.
-// Every other count feature matches a specific word from a curated list,
-// where even one match (e.g. one loan-request phrase) is meaningful on its
-// own, so those keep the default ">0" bar. Mirrors app.py's explain()
-// min_thresholds dict exactly.
-const MIN_THRESHOLDS = { digitCount: 8, exclamationCount: 2, uppercaseCount: 5, urlCount: 2 };
+// Which features are worth telling a person about: a port of
+// fraud_logic.reason_keys() / many_capitals(), with the same limits. The raw
+// counts need more than ">0" because their labels say "many" / "multiple".
+const MIN_THRESHOLDS = { digitCount: 8, exclamationCount: 2, urlCount: 2 };
+const CAPITALS_MIN_WORD = 5;     // shorter words may be plain abbreviations: SMS, OLX, ПИН, ИИН
+const CAPITALS_MIN_COUNT = 5;
+const CAPITALS_MIN_SHARE = 0.3;
 
-function explain(f) {
-  const reasonKeys = [];
-  for (const key of EXPLAIN_KEYS) {
-    const value = f[key];
-    if (value && value >= (MIN_THRESHOLDS[key] || 1)) reasonKeys.push(key);
-  }
-  return reasonKeys;
+function manyCapitals(text) {
+  const prepared = detransliterate(normalizeForRules(text == null ? "" : String(text)));
+  const letters = (prepared.match(/\p{L}+/gu) || []).map((w) => Array.from(w))
+    .filter((w) => w.length >= CAPITALS_MIN_WORD).flat();
+  const capitals = letters.filter(isUpperChar).length;
+  return capitals >= CAPITALS_MIN_COUNT && capitals >= CAPITALS_MIN_SHARE * letters.length;
+}
+
+function explain(f, text) {
+  return EXPLAIN_KEYS.filter((key) => f[key] > 0 &&
+    (key === "uppercaseCount" ? manyCapitals(text) : f[key] >= (MIN_THRESHOLDS[key] || 1)));
 }
 
 function riskStyle(prob) {
@@ -612,15 +611,13 @@ function adviceKeyFor(levelKey) {
 }
 
 // The risk percentage as text, exactly as the site shows it
-// (fraud_logic.risk_percent: one decimal, Python's round-half-even, at most
-// 99.9 - no model is that certain).
+// (fraud_logic.risk_percent: a whole number, Python's round-half-even, never
+// 100 - no model is certain).
 function riskPercent(prob) {
-  const x = Math.min(prob * 100, 99.9);
-  if (Number.isInteger(x * 4) && !Number.isInteger(x * 2)) {
-    const lo = Math.floor(x * 10);
-    return ((lo % 2 === 0 ? lo : lo + 1) / 10).toFixed(1);
-  }
-  return x.toFixed(1);
+  const x = prob * 100;
+  let n = Math.round(x);
+  if (x - Math.floor(x) === 0.5 && n % 2) n -= 1;
+  return String(Math.min(99, n));
 }
 
 // `scorer` (optional): the site's full model (ensemble.js), so the
@@ -649,7 +646,7 @@ function analyzeText(text, scorer) {
   const codeNotification = isCodeNotification(text);
   if (codeNotification) prob = Math.min(prob, CODE_NOTIFICATION_CAP);
   const style = riskStyle(prob);
-  const reasons = explain(f);
+  const reasons = explain(f, text);
   // Disguised text ("к0д", Latin look-alikes, invisible characters) is a
   // warning sign of its own - shown first; not a model input.
   const warningLanguage = hasWarningLanguage(text);
@@ -684,7 +681,7 @@ if (typeof self !== "undefined") {
 // no `module` global.
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
-    analyzeText, extractFeatures, lrScore, heuristicBaseScore, ruleBoost, riskPercent, pySplit, countDigits, pyRound2,
+    analyzeText, extractFeatures, lrScore, heuristicBaseScore, ruleBoost, riskPercent, manyCapitals, pySplit, countDigits, pyRound2,
     brandImpersonation, domainFlags, getDomain, levenshtein, riskStyle, adviceKeyFor,
     extractUrls, extractBareDomains, LR_FEATURE_ORDER, isCodeNotification, hasWarningLanguage
   };

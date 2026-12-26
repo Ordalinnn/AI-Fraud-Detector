@@ -94,7 +94,8 @@ def _latin_copies(texts):
 
 
 PCT_PROBES = [0.0, 0.0025, 0.0075, 0.0125, 0.5, 0.50125, 0.12345, 0.87349999, 0.8735, 0.99875,
-              0.9989, 0.999, 0.9995, 1.0, 1e-9, 0.333333333, 0.6666666666]
+              0.9989, 0.999, 0.9995, 1.0, 1e-9, 0.333333333, 0.6666666666,
+              0.005, 0.015, 0.025, 0.125, 0.375, 0.625, 0.985, 0.994, 0.995]
 
 
 def _attacks():
@@ -146,7 +147,7 @@ def main():
         "x": feats.to_numpy().tolist(),
         "scores": {k: [float(v) for v in s[k]] for k in fm.STACK_INPUTS + ["final"]},
         "pct": [risk_percent(float(v)) for v in s["final"]],
-        # rounding ties and the 99.9 cap, where JavaScript's toFixed differs
+        # rounding ties and the 99 cap, where JavaScript's toFixed differs
         "pct_probe": [[p, risk_percent(p)] for p in PCT_PROBES],
     }
     GOLDEN_PATH.write_text(json.dumps(golden, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
