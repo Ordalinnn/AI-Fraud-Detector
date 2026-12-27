@@ -25,8 +25,8 @@
     <string name="verdict_fraud">looks like fraud</string>
     <string name="verdict_safe">few signs of fraud</string>
     <string name="words_label">Suspicious words:</string>
-    <string name="note_code_notification">This looks like a genuine bank notification: it carries a one-time code and says not to share it. Never pass the code on — a real bank never asks for it by phone or in chat.</string>
-    <string name="note_warning_language">Reads like an anti-fraud warning. Scammers open their messages the same way: if it asks for anything (money, a code, a link, an app, a call) it is a scam; if it asks for nothing, it is an ordinary warning.</string>
+    <string name="note_code_notification">This looks like a genuine message with a one-time code. Never pass it on — a real bank never asks for a code by phone or in chat. If you didn\'t request it, someone may be trying to get into your account: don\'t tell the code to anyone who calls, and contact the bank or service it came from yourself.</string>
+    <string name="note_warning_language">Reads like an anti-fraud warning. Scammers open their messages the same way: if it asks for anything (money, a code, a link, an app, a call) it is a scam; if it asks for nothing, it may be an ordinary warning. If in doubt, call your bank or the police yourself.</string>
     <string name="alerts_title">Recent warnings</string>
     <string name="alerts_empty">No warnings yet.</string>
     <string name="btn_clear">Clear list</string>
@@ -36,7 +36,7 @@
     <string name="channel_desc">Messages that look like fraud</string>
     <string name="alert_title">⚠️ Looks like fraud (%1$d%%)</string>
     <string name="alert_body">%1$s: “%2$s”</string>
-    <string name="alert_advice">Don\'t share SMS codes, passwords or card details, and don\'t open links. Call your bank on the number on the back of your card.</string>
+    <string name="alert_advice">Do not reply. Don\'t share codes, passwords or card details and don\'t open links. Do not send money. If they claim to be your bank, call the bank yourself: the number is on the back of your card or in the bank\'s app.</string>
     <string name="detail_title">Suspicious message</string>
     <string name="btn_close">Close</string>
     <string name="btn_open_web">Full analysis on the website</string>
