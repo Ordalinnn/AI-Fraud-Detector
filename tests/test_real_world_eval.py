@@ -8,9 +8,11 @@ import csv
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -202,15 +204,20 @@ def test_production_model_scores_fixture():
 
 
 # ---------------------------------------------------------- offline guard
+def _load_selfcheck():
+    spec = importlib.util.spec_from_file_location("offline_selfcheck", ROOT / "scripts" / "offline_selfcheck.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def test_offline_guard_blocks_internet_allows_loopback(monkeypatch):
     for k in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY"):
         monkeypatch.setenv(k, os.environ.get(k, "0"))  # restored after the test
     for name in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, name, getattr(socket.socket, name))
     monkeypatch.setattr(socket, "getaddrinfo", socket.getaddrinfo)
-    spec = importlib.util.spec_from_file_location("offline_selfcheck", ROOT / "scripts" / "offline_selfcheck.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _load_selfcheck()
 
     attempts = mod.install_socket_guard()
     with pytest.raises(OSError):
@@ -227,3 +234,16 @@ def test_offline_guard_blocks_internet_allows_loopback(monkeypatch):
         client.close()
     finally:
         server.close()
+
+
+def test_offline_selfcheck_never_prints_0_or_100_percent(monkeypatch, capsys):
+    # Same rule as everywhere a risk is shown: fraud_logic.risk_percent, 1 to 99.
+    mod = _load_selfcheck()
+    model = SimpleNamespace(score=lambda texts: {"final": [float(scam) for _, scam, _ in mod.DEMO_MESSAGES]})
+    monkeypatch.setattr(mod, "install_socket_guard", lambda: [])
+    monkeypatch.setattr(mod, "load_text_model", lambda: (model, "test model"))
+    monkeypatch.setattr(mod, "check_voice", lambda results: None)
+    monkeypatch.setattr(sys, "argv", ["offline_selfcheck.py"])
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert set(re.findall(r"risk (\d+)%", out)) == {"1", "99"}, out

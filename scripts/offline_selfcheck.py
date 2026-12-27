@@ -184,7 +184,7 @@ def main() -> int:
 
     t0 = time.time()
     try:
-        from fraud_logic import extract_features
+        from fraud_logic import extract_features, risk_percent
         model, how = load_text_model()
         texts = [m for _, _, m in DEMO_MESSAGES]
         scores = model.score(texts)["final"]
@@ -193,7 +193,7 @@ def main() -> int:
             extract_features(text)  # the rule/explanation path the UI uses
             verdict = "scam" if p >= 0.5 else "safe"
             status = "OK" if (p >= 0.5) == bool(expected) else "WARN"
-            results.append((f"  demo {lang}", status, f"risk {p:.0%} -> {verdict}: {text[:60]}..."))
+            results.append((f"  demo {lang}", status, f"risk {risk_percent(p)}% -> {verdict}: {text[:60]}..."))
     except Exception as e:
         text_ok = False
         results.append(("text model", "FAIL", f"{type(e).__name__}: {e}"))
