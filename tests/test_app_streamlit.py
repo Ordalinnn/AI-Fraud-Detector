@@ -696,6 +696,8 @@ const until = (ms) => {
     # verdict stayed on the page.
     ("until(1000); page.at = 1900;", [250]),
     ("until(2300); page.at = 1900;", [250]),
+    # The same before the page's own first scroll
+    ("page.at = 1900;", []),
     # By a finger, before the page's own first scroll
     ("until(100); event('pointerdown'); event('touchmove'); page.at = 300;", []),
     ("until(400); event('pointerdown'); page.at = 1900;", [250]),

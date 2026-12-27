@@ -3900,7 +3900,10 @@ def scroll_to(el_id, token):
             if (moved) return;
             var el = document.getElementById('__ID__');
             if (!el) { if (++tries < 20) setTimeout(go, 150); return; }
-            show(el);
+            // Above the window already: Check, just pressed, is higher up than
+            // the verdict, so someone has gone past it before this script was
+            // here (a quick flick on a slow phone). Do not take them back.
+            if (el.getBoundingClientRect().top < 0) place = placeOf(el); else show(el);
             el.focus({preventScroll: true});
         }
         // The Check button gets focus back when the form re-enables it,
