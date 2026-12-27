@@ -10,9 +10,10 @@ import zipfile
 import numpy as np
 import pandas as pd
 import streamlit as st
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 import base64
 import importlib
 import re
@@ -594,6 +595,23 @@ def _serving_url() -> str:
         return st.context.url or ""
     except Exception:
         return ""
+
+
+def local_now() -> datetime:
+    """The visitor's current time, without a zone. The server's own clock
+    (UTC on Streamlit Cloud) is hours off for them. The zone comes from the
+    browser; if it is missing or unknown here, Kazakhstan's time is used:
+    UTC+5 in the whole country since 1 March 2024. Its own zones are not looked
+    up, because an older zone table still has UTC+6 for Almaty."""
+    zone = timezone(timedelta(hours=5))
+    try:
+        name = st.context.timezone
+        if name not in ("Asia/Almaty", "Asia/Qostanay", "Asia/Qyzylorda", "Asia/Aqtobe",
+                        "Asia/Aqtau", "Asia/Atyrau", "Asia/Oral"):
+            zone = ZoneInfo(name)
+    except Exception:  # the name comes from the client, so it can be anything
+        pass
+    return datetime.now(zone).replace(tzinfo=None)
 
 
 def checker_url(lang_key: str | None = None, serving_url: str | None = None) -> str:
@@ -3948,7 +3966,7 @@ if mode == "batch" and "batch_result" in st.session_state:
         st.download_button(
             T["download_csv_results"],
             csv_safe_results_df.to_csv(index=False).encode("utf-8"),
-            file_name=f"batch_fraud_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            file_name=f"batch_fraud_results_{local_now().strftime('%Y%m%d_%H%M%S')}.csv",
             mime="text/csv",
             width="stretch",
         )
@@ -4037,7 +4055,7 @@ if mode != "batch" and analyze and input_text.strip():
 
     # Save to history with richer info, persisted to disk
     st.session_state.history.append({
-        "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Time": local_now().strftime("%Y-%m-%d %H:%M:%S"),
         "Risk %": risk_score_100(prob),
         "Level": risk_label,
         "Verdict": T[VERDICT_BY_LEVEL[risk_class.removeprefix("risk-")][2]],
@@ -4191,6 +4209,7 @@ if mode != "batch" and "last_result" in st.session_state:
 
     def _feedback_entry(correct):
         return {
+            # the server's clock: one file for all visitors, whose zones differ
             "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "Text": r["input_text"][:200],
             "Predicted": "FRAUD" if r["pred"] == 1 else "SAFE",
@@ -4224,7 +4243,8 @@ if mode != "batch" and "last_result" in st.session_state:
         # "model said ..." text names the verdict the card showed.
         st.session_state["mistakes"] = mistakes.add_row(
             st.session_state.get("mistakes", []),
-            mistakes.make_row(r["input_text"], r["pred"] == 1, r["prob"], "site", said=VERDICT_SAID[level]))
+            mistakes.make_row(r["input_text"], r["pred"] == 1, r["prob"], "site", today=local_now().date(),
+                              said=VERDICT_SAID[level]))
         st.session_state["feedback_given"] = True
         st.rerun()
     # (The CSV of verdicts marked wrong is offered in "For specialists".)
@@ -4333,7 +4353,7 @@ if st.session_state.history:
         st.download_button(
             T["download_history"],
             csv_safe_history_df.to_csv(index=False).encode("utf-8"),
-            file_name=f"fraud_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            file_name=f"fraud_history_{local_now().strftime('%Y%m%d_%H%M%S')}.csv",
             mime="text/csv",
             width="stretch",
             icon=":material/download:",
@@ -4516,7 +4536,7 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
         report = f"""
 AI Fraud Detector Report
 ========================
-Date: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+Date: {local_now().strftime("%Y-%m-%d %H:%M:%S")}
 Language: {r["lang"]}
 
 INPUT TEXT:
@@ -4554,7 +4574,7 @@ VERDICT AND ADVICE:
 {_advice}
 """
         result_json = json.dumps({
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "timestamp": local_now().strftime("%Y-%m-%d %H:%M:%S"),
             "language": r["lang"],
             "input_text": r["input_text"],
             "probabilities": {
@@ -4584,14 +4604,14 @@ VERDICT AND ADVICE:
         dl1.download_button(
             T["download"],
             report,
-            file_name=f"fraud_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
+            file_name=f"fraud_analysis_{local_now().strftime('%Y%m%d_%H%M%S')}.txt",
             width="stretch",
             icon=":material/description:",
         )
         dl2.download_button(
             T["download_json"],
             result_json,
-            file_name=f"fraud_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+            file_name=f"fraud_analysis_{local_now().strftime('%Y%m%d_%H%M%S')}.json",
             mime="application/json",
             width="stretch",
             icon=":material/data_object:",
@@ -4604,7 +4624,7 @@ VERDICT AND ADVICE:
         st.download_button(
             T["mistakes_download"].format(n=len(st.session_state["mistakes"])),
             ("﻿" + mistakes.to_csv(st.session_state["mistakes"])).encode("utf-8"),
-            file_name=f"ai-fraud-detector-mistakes-{datetime.now():%Y-%m-%d}.csv",
+            file_name=f"ai-fraud-detector-mistakes-{local_now():%Y-%m-%d}.csv",
             mime="text/csv",
             key="mistakes_download",
             icon=":material/download:",
@@ -4688,6 +4708,6 @@ with st.expander(T["about_title"], icon=":material/info:"):
 st.markdown(
     f'<footer class="footer"><div class="footer-brand">{icon("shield-check")}AI Fraud Detector</div>'
     f'<p class="footer-disclaimer">{T["disclaimer"]}</p>'
-    f'<div>{T["footer"]} · {datetime.now().year}</div></footer>',
+    f'<div>{T["footer"]} · {local_now().year}</div></footer>',
     unsafe_allow_html=True,
 )

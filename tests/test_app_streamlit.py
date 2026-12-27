@@ -20,13 +20,18 @@ import html
 import json
 import re
 import tomllib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import fraud_logic
+import mistakes
 import speech
 from fraud_logic import risk_level
 from translations import LANG_OPTIONS, get_translations
@@ -1042,3 +1047,70 @@ def test_only_set_box_writes_the_message_box():
                 and isinstance(n.slice, ast.Constant) and n.slice.value == "main_input_text"]
 
     assert len(writes(set_box)) == 1 and writes(tree) == writes(set_box)
+
+
+# ---------------------------------------------------------------------------
+# The visitor's local time
+# ---------------------------------------------------------------------------
+class _ServerClock(datetime):
+    """A server on UTC, as on Streamlit Cloud, stopped at one moment. So these
+    tests do not depend on the time zone of the PC they run on."""
+    @classmethod
+    def now(cls, tz=None):
+        moment = datetime(2026, 12, 31, 20, 9, 30, tzinfo=timezone.utc)
+        return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize("browser_zone, expected", [
+    ("Asia/Tokyo", datetime(2027, 1, 1, 5, 9, 30)),
+    ("America/New_York", datetime(2026, 12, 31, 15, 9, 30)),
+    ("Asia/Almaty", datetime(2027, 1, 1, 1, 9, 30)),
+    # no zone, or a name that is not one: Kazakhstan's time
+    *[(bad, datetime(2027, 1, 1, 1, 9, 30))
+      for bad in (None, "", "Mars/Base", "America", "../../etc/passwd", "a\0b", "x" * 300)],
+])
+def test_local_now_is_the_visitors_time_not_the_servers(browser_zone, expected):
+    ns = _from_app("local_now", datetime=_ServerClock, timedelta=timedelta, timezone=timezone, ZoneInfo=ZoneInfo,
+                   st=SimpleNamespace(context=SimpleNamespace(timezone=browser_zone)))
+    now = ns["local_now"]()
+    assert now == expected and now.tzinfo is None
+
+
+def test_local_now_in_almaty_does_not_need_a_fresh_zone_table():
+    def old_table(name):  # Almaty before 1 March 2024
+        return timezone(timedelta(hours=6))
+    ns = _from_app("local_now", datetime=_ServerClock, timedelta=timedelta, timezone=timezone, ZoneInfo=old_table,
+                   st=SimpleNamespace(context=SimpleNamespace(timezone="Asia/Almaty")))
+    assert ns["local_now"]() == datetime(2027, 1, 1, 1, 9, 30)
+
+
+def test_a_check_is_saved_with_the_visitors_time(isolated_cwd, monkeypatch):
+    # Kiritimati is UTC+14 all year: no server and no PC of ours is there.
+    monkeypatch.setattr(type(st.context), "timezone", property(lambda self: "Pacific/Kiritimati"))
+    # The report for the team must not ask the server for the date either.
+    monkeypatch.setattr(mistakes, "date", None)
+
+    def there():
+        return (datetime.now(timezone.utc) + timedelta(hours=14)).replace(tzinfo=None, microsecond=0)
+
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    before = there()
+    _submit_message(at, SCAM)
+    assert not at.exception, at.exception
+    saved = datetime.strptime(at.session_state["history"][-1]["Time"], "%Y-%m-%d %H:%M:%S")
+    assert before <= saved <= there()
+    assert f">{saved:%d.%m %H:%M}</time>" in _history_html(at)
+
+    at.button(key="fb_no").click().run()
+    assert not at.exception, at.exception
+    day = at.session_state["mistakes"][0]["date_collected"]
+    assert before.date().isoformat() <= day <= there().date().isoformat()
+
+
+def test_nothing_a_visitor_sees_reads_the_servers_clock():
+    # That must go through local_now(). Left: the shared feedback file and the cooldown.
+    app = Path(APP_PATH).read_text(encoding="utf-8")
+    assert [line.strip() for line in re.findall(r".*datetime\.now\(\).*", app)] == [
+        '"Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),',
+        'st.session_state["deep_analysis_last_click"] = datetime.now()']
