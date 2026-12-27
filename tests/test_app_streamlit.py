@@ -920,10 +920,17 @@ def test_language_switch_keeps_the_text_and_offers_the_demo_again(isolated_cwd):
     [b for b in at.button if b.label == get_translations(KZ)["check_another"]][0].click().run()
     assert _box(at) == "" and at.selectbox(key="demo_select").value is None
 
-    # the visitor's own words are not replaced either
-    at.text_area(key="main_input_text").set_value("Мой текст").run()
-    at.radio(key="lang_selector").set_value(EN).run()
-    assert _box(at) == "Мой текст"
+    # The visitor's own words are not replaced either. The text is sent first:
+    # unsent text exists only in the browser, which never sends it with a
+    # language switch, and AppTest drops it on such a run (Streamlit 1.69).
+    # Unsent text stays on the page because the form and the box stay the same.
+    _submit_message(at, "Мой текст")
+    before = _box_keys(at)
+    for lang in (EN, RU, KZ):
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        assert _box(at) == "Мой текст" and _card(at)
+        assert _box_keys(at) == before
 
 
 # =========================
@@ -984,7 +991,8 @@ def test_every_text_the_code_puts_into_the_box_comes_with_a_new_form(isolated_cw
 
     at.selectbox(key="mode_select").set_value("file").run()
     kept()
-    at.text_area(key="main_input_text").set_value("Мой текст").run()
+    _submit_message(at, "Мой текст")
+    kept()
     at.file_uploader(key="txt_file_uploader").set_value(("m.txt", b"\x89PNG\r\n\x1a\n" + bytes(range(256)), "text/plain")).run()
     filled("")
     at.run()  # once per file

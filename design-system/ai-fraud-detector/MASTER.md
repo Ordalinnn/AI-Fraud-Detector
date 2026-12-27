@@ -213,7 +213,7 @@ The one source of truth is `fraud_logic.risk_level()`, stored as `r["risk_class"
    - the menu button.
 
    The help "?" icon and the slider thumb are drawn at 24px, with an invisible `::after` hit area of 44px (`inset: -10px`).
-5. **Visible focus everywhere:** a 3px solid `--accent` outline with a 2px offset on links, buttons, tabs, radios, checkboxes, switches, sliders, summaries, inputs, selects and anything with `tabindex`. Text fields and selects use the accent border plus a 2px ring (the tiny input inside a select has no outline of its own). Language pills show the ring on the label through `:has(input:focus-visible)`.
+5. **Visible focus everywhere:** a 3px solid `--accent` outline with a 2px offset on links, buttons, tabs, radios, checkboxes, switches, sliders, summaries, inputs, selects and anything with `tabindex`. Text fields and selects use the accent border plus a 2px ring (the tiny input inside a select has no outline of its own). Language pills show the ring on the label through `:has(input:focus-visible)`. The install tabs draw it inside (offset -3px): their row clips a ring drawn outside.
 6. **Reduced motion:** under `prefers-reduced-motion: reduce`:
    - all animations and transitions collapse to 0.01ms;
    - the loading bar stops;

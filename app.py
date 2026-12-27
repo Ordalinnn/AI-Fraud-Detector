@@ -3212,6 +3212,8 @@ textarea, [data-baseweb="input"] input, [data-testid="stTextInputRootElement"] i
 /* The 2px-wide input inside a select: the select's own box shows the focus. */
 [data-baseweb="select"] input[role="combobox"]:focus-visible, [data-testid="stSelectbox"] input[role="combobox"]:focus-visible { outline: none !important; }
 [role="listbox"] li { min-height: 44px; display: flex; align-items: center; font-size: 17px; }
+[data-testid="stSelectboxVirtualDropdown"] div[role="option"] { min-height: 44px; }  /* 1.69: not <li> any more */
+[data-testid="stSelectboxVirtualDropdown"] div[role="option"], [data-testid="stSelectboxVirtualDropdown"] div[role="option"] * { font-size: 17px; }
 textarea { background: var(--surface) !important; }
 [data-testid="stForm"] { border: 0 !important; padding: 0 !important; background: transparent; }
 [data-testid="stFileUploaderDropzone"] {
@@ -3231,9 +3233,11 @@ textarea { background: var(--surface) !important; }
    (error = danger, warning = caution, info = neutral; never "success"). */
 .st-key-advice [data-testid="stAlert"] { margin: 2px 0 12px; }
 [data-testid="stTabs"] [role="tablist"] { gap: 4px; }
-[data-testid="stTabs"] button[role="tab"] { min-height: 44px; padding: 0 14px; }
-[data-testid="stTabs"] button[role="tab"] p { font-size: 15px; font-weight: 600; color: var(--ink-2); }
-[data-testid="stTabs"] button[aria-selected="true"] p { color: var(--accent) !important; }
+/* A tab is a <button>, in Streamlit 1.69 a <div> */
+[data-testid="stTabs"] [role="tab"] { min-height: 44px; padding: 0 14px; }
+[data-testid="stTabs"] [role="tab"] p { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p { color: var(--accent) !important; }
+[data-testid="stTabs"] [role="tab"]:focus-visible { outline-offset: -3px !important; }  /* the row cuts a ring drawn outside */
 [data-baseweb="tab-highlight"] { background-color: var(--accent) !important; height: 3px !important; }
 [data-testid="stExpander"] details, [data-testid="stExpander"] > div {
     border: 1px solid var(--border) !important; border-radius: var(--radius-md) !important; background: var(--surface);
@@ -3282,6 +3286,11 @@ textarea { background: var(--surface) !important; }
 [data-testid="stTooltipIcon"] button::after, [data-testid="stSlider"] [role="slider"]::after {
     content: ""; position: absolute; inset: -10px;
 }
+/* The same thumb in Streamlit 1.69: the element around a hidden <input type="range">.
+   Rules of their own: a browser without :has() drops the whole rule it is in. */
+[data-testid="stSlider"] div:has(> div > input[type="range"]) { width: 24px !important; height: 24px !important; }
+[data-testid="stSlider"] div:has(> div > input[type="range"])::after { content: ""; position: absolute; inset: -10px; }
+[data-testid="stSlider"] div:has(> div > input[type="range"]:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
 [data-testid="stExpander"] h3 { font-size: 18px !important; margin: 18px 0 6px; padding: 0; }
 
 /* ---------- Result actions ---------- */
