@@ -3491,6 +3491,31 @@ VOICE_ERROR_KEYS = {
 }
 
 
+def uploader(label, types, key, max_mb=None, **kwargs):
+    """st.file_uploader in the page language. Streamlit writes "Upload" and
+    "5MB per file • CSV" itself, always in English. The CSS hides the two and
+    writes the same here (st.html: a lone <style> takes no room on the page).
+
+    It relies on Streamlit 1.69: in [stFileUploaderDropzone] a secondary button
+    whose words are a <p> in a [stMarkdownContainer], and the limit in a <div>
+    in [stFileUploaderDropzoneInstructions]. The words are hidden only inside
+    the element that also shows ours: if this changes, the English is back, at
+    worst beside ours, and the button is never empty. __afdA11yFix names the
+    button by the words it shows."""
+    # The server's limit, unless what reads the file takes less (max_mb).
+    mb = min(st.get_option("server.maxUploadSize"), max_mb or float("inf"))
+    limit = T["upload_limit"].format(mb=mb, types=", ".join(t.upper() for t in types))
+    zone = f'.st-key-{key} [data-testid="stFileUploaderDropzone"]'
+    words = f'{zone} [data-testid="stBaseButton-secondary"] [data-testid="stMarkdownContainer"]'
+    hint = f'{zone} [data-testid="stFileUploaderDropzoneInstructions"]'
+    st.html(f"""<style>
+{words} > p, {hint} > div {{ display: none; }}
+{words}::after {{ content: {json.dumps(T["upload_button"], ensure_ascii=False)}; }}
+{hint}::after {{ content: {json.dumps(limit, ensure_ascii=False)}; font-size: 15px; line-height: 1.4; color: var(--muted); }}
+</style>""")
+    return st.file_uploader(label, type=types, key=key, **kwargs)
+
+
 def render_voice_input():
     """Record (browser microphone) or upload audio, transcribe it locally,
     and put the transcript into the normal text box below, where the user
@@ -3509,8 +3534,8 @@ def render_voice_input():
     voice_lang = st.selectbox(T["voice_language"], speech.LANGUAGES,
                               format_func=lambda k: lang_names[k], key="voice_lang")
     recorded = st.audio_input(T["voice_record"], key="voice_recorder")
-    uploaded_audio = st.file_uploader(T["voice_upload"], type=speech.SUPPORTED_AUDIO_TYPES,
-                                      key="voice_file_uploader")
+    uploaded_audio = uploader(T["voice_upload"], speech.SUPPORTED_AUDIO_TYPES, "voice_file_uploader",
+                              max_mb=speech.MAX_AUDIO_BYTES // 2 ** 20)
     audio = recorded or uploaded_audio
 
     if st.button(T["voice_transcribe"], disabled=audio is None, width="stretch", key="voice_transcribe_btn"):
@@ -3591,6 +3616,14 @@ st.iframe(PAGE_SCRIPT.replace("__BODY__", """
             var c = el.cloneNode(true);
             c.querySelectorAll('[aria-hidden="true"]').forEach(function (h) { h.remove(); });
             var name = c.textContent.replace(/\\s+/g, ' ').trim();
+            // The upload button shows the words uploader() writes with CSS, not
+            // its own "Upload"; "add icon" is the "+" beside a chosen file.
+            if (el.closest('[data-testid="stFileUploaderDropzone"]')) {
+                var words = el.querySelector('[data-testid="stMarkdownContainer"]');
+                var css = words ? getComputedStyle(words, '::after').content : '';
+                if (/^".+"$/.test(css)) name = css.slice(1, -1);
+                else if (name === 'add icon') name = '__UPLOAD__';
+            }
             if (name && el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name);
         });
         document.querySelectorAll('[role="radiogroup"] label').forEach(function (lab) {
@@ -3608,7 +3641,8 @@ st.iframe(PAGE_SCRIPT.replace("__BODY__", """
         });
         window.__afdA11yObserver.observe(document.body, {childList: true, subtree: true});
     }
-""".replace("__LANG__", {"🇰🇿 KZ": "kk", "🇷🇺 RU": "ru", "🇬🇧 EN": "en"}.get(lang, "ru"))), height=1, width=1)
+""".replace("__LANG__", {"🇰🇿 KZ": "kk", "🇷🇺 RU": "ru", "🇬🇧 EN": "en"}.get(lang, "ru"))
+   .replace("__UPLOAD__", T["upload_button"])), height=1, width=1)
 
 EXAMPLE_KEYS = ["bank", "relative", "safe"]
 
@@ -3681,8 +3715,7 @@ with st.container(key="card_input"):
         st.caption(T["batch_format_hint"].format(rows=MAX_BATCH_ROWS))
         # Outside the form: a form reports a new file only on submit, and the
         # results of the previous file must go as soon as another is chosen.
-        batch_file = st.file_uploader(T["batch_upload"], type=["csv"], key="batch_file_uploader",
-                                      on_change=_clear_batch_result)
+        batch_file = uploader(T["batch_upload"], ["csv"], "batch_file_uploader", on_change=_clear_batch_result)
         with st.form("batch_form", clear_on_submit=False):
             # In the form: outside it, a click on the button right after typing
             # was lost. The results name their column instead (see below).
@@ -3705,8 +3738,7 @@ with st.container(key="card_input"):
             # Outside the form: a form tells the page about a file only when it
             # is sent, and until then the examples below would stay on offer
             # although the file is what gets checked.
-            uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader",
-                                        on_change=_clear_result)
+            uploaded = uploader(T["upload"], ["txt"], "txt_file_uploader", on_change=_clear_result)
         input_text = message_files.decode_text(uploaded.getvalue()) if uploaded else ""
         file_read = bool(input_text and input_text.strip())
         if uploaded and not file_read and st.session_state.get("file_without_text") != uploaded.file_id:

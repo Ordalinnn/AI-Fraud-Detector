@@ -914,6 +914,38 @@ def test_batch_uses_the_chosen_column_and_names_it_with_the_results(isolated_cwd
     assert "batch_result" not in at.session_state and not at.dataframe
 
 
+def test_uploaders_speak_the_page_language(isolated_cwd, monkeypatch):
+    # Streamlit's own "Upload" and "5MB per file" are English in every language.
+    styles = []
+    monkeypatch.setattr(st, "html", lambda body, **kw: styles.append(body))
+    monkeypatch.setattr(speech, "is_available", lambda: True)
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    uploaders = {"batch": ("batch_file_uploader", ["csv"]), "file": ("txt_file_uploader", ["txt"]),
+                 "voice": ("voice_file_uploader", speech.SUPPORTED_AUDIO_TYPES)}
+    for mode, (key, types) in uploaders.items():
+        at.selectbox(key="mode_select").set_value(mode).run()
+        for lang in LANG_OPTIONS:
+            styles.clear()
+            at.radio(key="lang_selector").set_value(lang).run()
+            assert not at.exception, at.exception
+            T, css = get_translations(lang), styles[-1]
+            assert css.startswith("<style>") and css.count(f".st-key-{key} ") == 4
+            # What it promises is what the page takes: the server's limit (for a
+            # recording not more than speech.py reads) and the types asked for
+            mb = at.file_uploader(key=key).proto.max_upload_size_mb
+            if mode == "voice":
+                mb = min(mb, speech.MAX_AUDIO_BYTES // 2 ** 20)
+            limit = T["upload_limit"].format(mb=mb, types=", ".join(t.upper() for t in types))
+            assert f'content: "{T["upload_button"]}";' in css and f'content: "{limit}";' in css
+            # Never an empty button: words are hidden only in an element that shows ours
+            hidden = [s.strip().rsplit(" > ", 1)[0] for s in css[7:css.index("{ display: none; }")].split(",")]
+            assert len(hidden) == 2 and all(f"{h}::after {{ content:" in css for h in hidden)
+    # One way to draw an uploader, so that no new one stays English
+    assert Path(APP_PATH).read_text(encoding="utf-8").count("st.file_uploader(label,") == 1
+    assert len(re.findall(r"= st\.file_uploader\(", Path(APP_PATH).read_text(encoding="utf-8"))) == 0
+
+
 def test_batch_says_when_a_message_was_cut(isolated_cwd):
     at = AppTest.from_file(APP_PATH, default_timeout=180)
     at.run()
