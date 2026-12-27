@@ -19,6 +19,8 @@ import ast
 import html
 import json
 import re
+import shutil
+import subprocess
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -657,6 +659,70 @@ def test_another_text_in_the_box_drops_the_old_verdict(isolated_cwd):
     assert not at.exception, at.exception
     assert "last_result" not in at.session_state and _card(at) is None
     assert [w.value for w in at.warning] == [T["no_text"]]
+
+
+# A page with a clock of its own: node runs the script scroll_to() puts into
+# the page. The verdict stands at 1000 px, the window is 800 px high.
+SCROLL_PAGE = """
+let now = 0, timers = [], on = {}, shown = [], stopped = 0;
+const verdict = {y: 1000, getBoundingClientRect: () => ({top: verdict.y - page.at}), closest: () => null,
+    focus: () => { document.activeElement = verdict; },
+    scrollIntoView: () => { shown.push(now); page.at = Math.min(verdict.y - 72, page.scrollHeight - page.clientHeight); }};
+const page = {at: 0, scrollHeight: 4000, clientHeight: 800,
+    get scrollTop() { return this.at; }, set scrollTop(y) { this.at = y; stopped++; }};
+const window = {innerHeight: 800, matchMedia: () => ({matches: false})};
+const document = {body: {}, activeElement: null, querySelector: () => page, scrollingElement: page,
+    getElementById: () => verdict,
+    addEventListener: (name, f) => { (on[name] = on[name] || new Set()).add(f); },
+    removeEventListener: (name, f) => { on[name].delete(f); }};
+const setTimeout = (f, ms) => timers.push([now + ms, f]);
+const event = (name, target = {closest: () => null}) => on[name].forEach(f => f({type: name, target}));
+const checkButton = {closest: () => checkButton};
+const until = (ms) => {
+    for (;;) {
+        timers.sort((a, b) => a[0] - b[0]);
+        if (!timers.length || timers[0][0] > ms) break;
+        const [t, f] = timers.shift(); now = t; f();
+    }
+    now = ms;
+};
+"""
+
+
+@pytest.mark.parametrize("what_happens, shown", [
+    ("", [250]),
+    # Scrolled to "Check something else" by something that sends no event: the
+    # page jumped back at 1200 or 2500 ms, the press hit plain text, and the old
+    # verdict stayed on the page.
+    ("until(1000); page.at = 1900;", [250]),
+    ("until(2300); page.at = 1900;", [250]),
+    # By a finger, before the page's own first scroll
+    ("until(100); event('pointerdown'); event('touchmove'); page.at = 300;", []),
+    ("until(400); event('pointerdown'); page.at = 1900;", [250]),
+    # A second tap on Check still brings the verdict into view
+    ("until(100); event('pointerdown', checkButton);", [250]),
+    # The reason to look again: a warning above the verdict went after the
+    # scroll, or the page was still too short to get there
+    ("until(400); verdict.y = 300;", [250, 1200]),
+    ("page.scrollHeight = 900; until(400); page.scrollHeight = 4000;", [250, 1200]),
+])
+def test_the_page_scrolls_to_the_verdict_but_never_takes_a_press_away(what_happens, shown):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    frames = []
+    _from_app("PAGE_SCRIPT", "scroll_to", st=SimpleNamespace(iframe=lambda code, **kw: frames.append(code)))[
+        "scroll_to"]("fraud-result", 1)
+    script = re.search(r'id="body">(.*?)</script>', frames[0], re.S).group(1)
+    code = f"{SCROLL_PAGE}(function () {{{script}}})();{what_happens} until(9000);"
+    code += "console.log(JSON.stringify([shown, stopped, Object.values(on).map(s => s.size)]));"
+    r = subprocess.run([node, "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    times, stopped, listeners = json.loads(r.stdout)
+    assert times == shown
+    # A press during the page's own scroll stops it: the button stays under the finger
+    assert stopped == ("until(400); event('pointerdown')" in what_happens)
+    assert set(listeners) == {0}  # nothing is left behind after every check
 
 
 def test_too_long_text_is_cut_on_the_server_with_a_warning(isolated_cwd):

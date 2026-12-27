@@ -3829,15 +3829,33 @@ def scroll_to(el_id, token):
     every time."""
     st.iframe(PAGE_SCRIPT.replace("__BODY__", """
         /* check __TOKEN__ */
-        var tries = 0, moved = false;
-        ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(function (name) {
-            document.addEventListener(name, function () { moved = true; }, {once: true, passive: true});
-        });
+        var tries = 0, moved = false, place = null, cut = false;
+        var page = document.querySelector('[data-testid="stMain"]') || document.scrollingElement;
+        var signs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+        // The person moves the page or presses something: from now on it stays
+        // where it is. A scroll of ours that is still running stops as well:
+        // it slid "Check something else" away from under the finger, the press
+        // was lost and the old verdict stayed. Not for the Check button (a
+        // double tap) and a held key: those still wait for the verdict.
+        function person(e) {
+            if (moved || e.repeat || (e.target.closest && e.target.closest('[data-testid="stFormSubmitButton"]'))) return;
+            moved = true;
+            if (place !== null) page.scrollTop = page.scrollTop;
+        }
+        signs.forEach(function (name) { document.addEventListener(name, person, {capture: true, passive: true}); });
+        setTimeout(function () {
+            signs.forEach(function (name) { document.removeEventListener(name, person, {capture: true}); });
+        }, 5000);
+        // Where the result stands in the page, however far the page is scrolled.
+        function placeOf(el) { return el.getBoundingClientRect().top + page.scrollTop; }
         function show(el) {
             var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            place = placeOf(el);
+            cut = page.scrollHeight - page.clientHeight < place - window.innerHeight / 2;  // still too short to get there
             el.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
         }
         function go() {
+            if (moved) return;
             var el = document.getElementById('__ID__');
             if (!el) { if (++tries < 20) setTimeout(go, 150); return; }
             show(el);
@@ -3852,9 +3870,13 @@ def scroll_to(el_id, token):
                 el.focus({preventScroll: true});
             }
             // What was above it (an old warning, the text box) can go after
-            // the scroll and pull it out of view: show it again.
+            // the scroll and pull it out of view: show it again. Only then: if
+            // it stands where it stood, the page was scrolled on purpose, by
+            // something that sends no event above (a screen reader, voice
+            // control), and jumping back would take the next press away.
             var top = el ? el.getBoundingClientRect().top : 0;
-            if (!moved && document.activeElement === el && (top < 0 || top > window.innerHeight / 2)) show(el);
+            if (!moved && document.activeElement === el && (top < 0 || top > window.innerHeight / 2)
+                && (cut || Math.abs(placeOf(el) - place) > 2)) show(el);
         }
         setTimeout(go, 250);
         setTimeout(refocus, 1200);
