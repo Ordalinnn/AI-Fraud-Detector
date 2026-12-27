@@ -19,6 +19,8 @@ import ast
 import html
 import json
 import re
+import shutil
+import subprocess
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -659,6 +661,72 @@ def test_another_text_in_the_box_drops_the_old_verdict(isolated_cwd):
     assert [w.value for w in at.warning] == [T["no_text"]]
 
 
+# A page with a clock of its own: node runs the script scroll_to() puts into
+# the page. The verdict stands at 1000 px, the window is 800 px high.
+SCROLL_PAGE = """
+let now = 0, timers = [], on = {}, shown = [], stopped = 0;
+const verdict = {y: 1000, getBoundingClientRect: () => ({top: verdict.y - page.at}), closest: () => null,
+    focus: () => { document.activeElement = verdict; },
+    scrollIntoView: () => { shown.push(now); page.at = Math.min(verdict.y - 72, page.scrollHeight - page.clientHeight); }};
+const page = {at: 0, scrollHeight: 4000, clientHeight: 800,
+    get scrollTop() { return this.at; }, set scrollTop(y) { this.at = y; stopped++; }};
+const window = {innerHeight: 800, matchMedia: () => ({matches: false})};
+const document = {body: {}, activeElement: null, querySelector: () => page, scrollingElement: page,
+    getElementById: () => verdict,
+    addEventListener: (name, f) => { (on[name] = on[name] || new Set()).add(f); },
+    removeEventListener: (name, f) => { on[name].delete(f); }};
+const setTimeout = (f, ms) => timers.push([now + ms, f]);
+const event = (name, target = {closest: () => null}) => on[name].forEach(f => f({type: name, target}));
+const checkButton = {closest: () => checkButton};
+const until = (ms) => {
+    for (;;) {
+        timers.sort((a, b) => a[0] - b[0]);
+        if (!timers.length || timers[0][0] > ms) break;
+        const [t, f] = timers.shift(); now = t; f();
+    }
+    now = ms;
+};
+"""
+
+
+@pytest.mark.parametrize("what_happens, shown", [
+    ("", [250]),
+    # Scrolled to "Check something else" by something that sends no event: the
+    # page jumped back at 1200 or 2500 ms, the press hit plain text, and the old
+    # verdict stayed on the page.
+    ("until(1000); page.at = 1900;", [250]),
+    ("until(2300); page.at = 1900;", [250]),
+    # The same before the page's own first scroll
+    ("page.at = 1900;", []),
+    # By a finger, before the page's own first scroll
+    ("until(100); event('pointerdown'); event('touchmove'); page.at = 300;", []),
+    ("until(400); event('pointerdown'); page.at = 1900;", [250]),
+    # A second tap on Check still brings the verdict into view
+    ("until(100); event('pointerdown', checkButton);", [250]),
+    # The reason to look again: a warning above the verdict went after the
+    # scroll, or the page was still too short to get there
+    ("until(400); verdict.y = 300;", [250, 1200]),
+    ("page.scrollHeight = 900; until(400); page.scrollHeight = 4000;", [250, 1200]),
+])
+def test_the_page_scrolls_to_the_verdict_but_never_takes_a_press_away(what_happens, shown):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    frames = []
+    _from_app("PAGE_SCRIPT", "scroll_to", st=SimpleNamespace(iframe=lambda code, **kw: frames.append(code)))[
+        "scroll_to"]("fraud-result", 1)
+    script = re.search(r'id="body">(.*?)</script>', frames[0], re.S).group(1)
+    code = f"{SCROLL_PAGE}(function () {{{script}}})();{what_happens} until(9000);"
+    code += "console.log(JSON.stringify([shown, stopped, Object.values(on).map(s => s.size)]));"
+    r = subprocess.run([node, "-"], input=code, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    times, stopped, listeners = json.loads(r.stdout)
+    assert times == shown
+    # A press during the page's own scroll stops it: the button stays under the finger
+    assert stopped == ("until(400); event('pointerdown')" in what_happens)
+    assert set(listeners) == {0}  # nothing is left behind after every check
+
+
 def test_too_long_text_is_cut_on_the_server_with_a_warning(isolated_cwd):
     # max_chars made the browser ignore the paste and check the old message.
     at = AppTest.from_file(APP_PATH, default_timeout=180)
@@ -705,6 +773,33 @@ def test_batch_results_stay_and_follow_the_language(isolated_cwd):
     assert "batch_result" in at.session_state
     at.selectbox(key="mode_select").set_value("sms").run()
     assert "batch_result" not in at.session_state
+
+
+def test_batch_table_shows_verdict_risk_and_text_first_on_a_phone(isolated_cwd, monkeypatch):
+    # At 360-375 px the risk and the message were outside the visible part.
+    downloads = []
+    real = st.download_button
+    monkeypatch.setattr(st, "download_button", lambda label, data, **kw: (downloads.append(data), real(label, data, **kw))[1])
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    _batch(at, "a.csv", f"text\n{SCAM.replace(',', '')}\nПривет купи хлеб\n".encode("utf-8"))
+    for lang in LANG_OPTIONS:
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        T = get_translations(lang)
+        names = [T[k] for k in ("col_verdict", "col_risk", "col_text")]
+        table = at.dataframe[0]
+        assert list(table.value) == names + [T["col_level"]]
+        config = json.loads(table.proto.columns)
+        # 326 px: a 360 px phone less the page's margins and the table's border
+        assert sum(config[n]["width"] for n in names) <= 326
+        # Higher than 4rem, or the words do not wrap and the verdict is cut
+        rem = tomllib.loads((Path(APP_PATH).parent / ".streamlit" / "config.toml").read_text(encoding="utf-8"))["theme"]["baseFontSize"]
+        assert table.proto.row_height > 4 * rem
+    # The file for download keeps its columns and their order
+    csvs = [d for d in downloads if isinstance(d, bytes) and d.startswith(b"Text,Risk %,Level,Verdict")]
+    assert len(csvs) >= len(LANG_OPTIONS)
 
 
 def test_batch_reads_a_windows_file_and_never_links_its_header(isolated_cwd):
@@ -806,7 +901,7 @@ def test_batch_uses_the_chosen_column_and_names_it_with_the_results(isolated_cwd
     at.selectbox(key="mode_select").set_value("batch").run()
     data = "from,note,n\nБанк,Срочно, отправьте код,1\nМама,Купи хлеб,2\n".encode("utf-8")
     _batch(at, "a.csv", data, column=" note ")
-    assert list(at.dataframe[0].value.iloc[:, -1]) == ["Срочно, отправьте код", "Купи хлеб"]
+    assert list(at.dataframe[0].value[get_translations(at.session_state["lang"])["col_text"]]) == ["Срочно, отправьте код", "Купи хлеб"]
 
     # The name typed next reaches the page only with the button, so the results
     # say which column they are for.
@@ -816,9 +911,41 @@ def test_batch_uses_the_chosen_column_and_names_it_with_the_results(isolated_cwd
     assert f"{label}: from" in [c.value for c in at.caption]
     # The loose piece goes to the chosen column, not to the one with the
     # longest cells, which would be taken without a choice.
-    assert list(at.dataframe[0].value.iloc[:, -1]) == ["Банк,Срочно, отправьте код", "Мама"]
+    assert list(at.dataframe[0].value[get_translations(at.session_state["lang"])["col_text"]]) == ["Банк,Срочно, отправьте код", "Мама"]
     _batch(at, "a.csv", data, column="other")
     assert "batch_result" not in at.session_state and not at.dataframe
+
+
+def test_uploaders_speak_the_page_language(isolated_cwd, monkeypatch):
+    # Streamlit's own "Upload" and "5MB per file" are English in every language.
+    styles = []
+    monkeypatch.setattr(st, "html", lambda body, **kw: styles.append(body))
+    monkeypatch.setattr(speech, "is_available", lambda: True)
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    uploaders = {"batch": ("batch_file_uploader", ["csv"]), "file": ("txt_file_uploader", ["txt"]),
+                 "voice": ("voice_file_uploader", speech.SUPPORTED_AUDIO_TYPES)}
+    for mode, (key, types) in uploaders.items():
+        at.selectbox(key="mode_select").set_value(mode).run()
+        for lang in LANG_OPTIONS:
+            styles.clear()
+            at.radio(key="lang_selector").set_value(lang).run()
+            assert not at.exception, at.exception
+            T, css = get_translations(lang), styles[-1]
+            assert css.startswith("<style>") and css.count(f".st-key-{key} ") == 4
+            # What it promises is what the page takes: the server's limit (for a
+            # recording not more than speech.py reads) and the types asked for
+            mb = at.file_uploader(key=key).proto.max_upload_size_mb
+            if mode == "voice":
+                mb = min(mb, speech.MAX_AUDIO_BYTES // 2 ** 20)
+            limit = T["upload_limit"].format(mb=mb, types=", ".join(t.upper() for t in types))
+            assert f'content: "{T["upload_button"]}";' in css and f'content: "{limit}";' in css
+            # Never an empty button: words are hidden only in an element that shows ours
+            hidden = [s.strip().rsplit(" > ", 1)[0] for s in css[7:css.index("{ display: none; }")].split(",")]
+            assert len(hidden) == 2 and all(f"{h}::after {{ content:" in css for h in hidden)
+    # One way to draw an uploader, so that no new one stays English
+    assert Path(APP_PATH).read_text(encoding="utf-8").count("st.file_uploader(label,") == 1
+    assert len(re.findall(r"= st\.file_uploader\(", Path(APP_PATH).read_text(encoding="utf-8"))) == 0
 
 
 def test_batch_says_when_a_message_was_cut(isolated_cwd):

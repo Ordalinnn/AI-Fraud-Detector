@@ -3491,6 +3491,31 @@ VOICE_ERROR_KEYS = {
 }
 
 
+def uploader(label, types, key, max_mb=None, **kwargs):
+    """st.file_uploader in the page language. Streamlit writes "Upload" and
+    "5MB per file • CSV" itself, always in English. The CSS hides the two and
+    writes the same here (st.html: a lone <style> takes no room on the page).
+
+    It relies on Streamlit 1.69: in [stFileUploaderDropzone] a secondary button
+    whose words are a <p> in a [stMarkdownContainer], and the limit in a <div>
+    in [stFileUploaderDropzoneInstructions]. The words are hidden only inside
+    the element that also shows ours: if this changes, the English is back, at
+    worst beside ours, and the button is never empty. __afdA11yFix names the
+    button by the words it shows."""
+    # The server's limit, unless what reads the file takes less (max_mb).
+    mb = min(st.get_option("server.maxUploadSize"), max_mb or float("inf"))
+    limit = T["upload_limit"].format(mb=mb, types=", ".join(t.upper() for t in types))
+    zone = f'.st-key-{key} [data-testid="stFileUploaderDropzone"]'
+    words = f'{zone} [data-testid="stBaseButton-secondary"] [data-testid="stMarkdownContainer"]'
+    hint = f'{zone} [data-testid="stFileUploaderDropzoneInstructions"]'
+    st.html(f"""<style>
+{words} > p, {hint} > div {{ display: none; }}
+{words}::after {{ content: {json.dumps(T["upload_button"], ensure_ascii=False)}; }}
+{hint}::after {{ content: {json.dumps(limit, ensure_ascii=False)}; font-size: 15px; line-height: 1.4; color: var(--muted); }}
+</style>""")
+    return st.file_uploader(label, type=types, key=key, **kwargs)
+
+
 def render_voice_input():
     """Record (browser microphone) or upload audio, transcribe it locally,
     and put the transcript into the normal text box below, where the user
@@ -3509,8 +3534,8 @@ def render_voice_input():
     voice_lang = st.selectbox(T["voice_language"], speech.LANGUAGES,
                               format_func=lambda k: lang_names[k], key="voice_lang")
     recorded = st.audio_input(T["voice_record"], key="voice_recorder")
-    uploaded_audio = st.file_uploader(T["voice_upload"], type=speech.SUPPORTED_AUDIO_TYPES,
-                                      key="voice_file_uploader")
+    uploaded_audio = uploader(T["voice_upload"], speech.SUPPORTED_AUDIO_TYPES, "voice_file_uploader",
+                              max_mb=speech.MAX_AUDIO_BYTES // 2 ** 20)
     audio = recorded or uploaded_audio
 
     if st.button(T["voice_transcribe"], disabled=audio is None, width="stretch", key="voice_transcribe_btn"):
@@ -3591,6 +3616,14 @@ st.iframe(PAGE_SCRIPT.replace("__BODY__", """
             var c = el.cloneNode(true);
             c.querySelectorAll('[aria-hidden="true"]').forEach(function (h) { h.remove(); });
             var name = c.textContent.replace(/\\s+/g, ' ').trim();
+            // The upload button shows the words uploader() writes with CSS, not
+            // its own "Upload"; "add icon" is the "+" beside a chosen file.
+            if (el.closest('[data-testid="stFileUploaderDropzone"]')) {
+                var words = el.querySelector('[data-testid="stMarkdownContainer"]');
+                var css = words ? getComputedStyle(words, '::after').content : '';
+                if (/^".+"$/.test(css)) name = css.slice(1, -1);
+                else if (name === 'add icon') name = '__UPLOAD__';
+            }
             if (name && el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name);
         });
         document.querySelectorAll('[role="radiogroup"] label').forEach(function (lab) {
@@ -3608,7 +3641,8 @@ st.iframe(PAGE_SCRIPT.replace("__BODY__", """
         });
         window.__afdA11yObserver.observe(document.body, {childList: true, subtree: true});
     }
-""".replace("__LANG__", {"🇰🇿 KZ": "kk", "🇷🇺 RU": "ru", "🇬🇧 EN": "en"}.get(lang, "ru"))), height=1, width=1)
+""".replace("__LANG__", {"🇰🇿 KZ": "kk", "🇷🇺 RU": "ru", "🇬🇧 EN": "en"}.get(lang, "ru"))
+   .replace("__UPLOAD__", T["upload_button"])), height=1, width=1)
 
 EXAMPLE_KEYS = ["bank", "relative", "safe"]
 
@@ -3681,8 +3715,7 @@ with st.container(key="card_input"):
         st.caption(T["batch_format_hint"].format(rows=MAX_BATCH_ROWS))
         # Outside the form: a form reports a new file only on submit, and the
         # results of the previous file must go as soon as another is chosen.
-        batch_file = st.file_uploader(T["batch_upload"], type=["csv"], key="batch_file_uploader",
-                                      on_change=_clear_batch_result)
+        batch_file = uploader(T["batch_upload"], ["csv"], "batch_file_uploader", on_change=_clear_batch_result)
         with st.form("batch_form", clear_on_submit=False):
             # In the form: outside it, a click on the button right after typing
             # was lost. The results name their column instead (see below).
@@ -3705,8 +3738,7 @@ with st.container(key="card_input"):
             # Outside the form: a form tells the page about a file only when it
             # is sent, and until then the examples below would stay on offer
             # although the file is what gets checked.
-            uploaded = st.file_uploader(T["upload"], type=["txt"], key="txt_file_uploader",
-                                        on_change=_clear_result)
+            uploaded = uploader(T["upload"], ["txt"], "txt_file_uploader", on_change=_clear_result)
         input_text = message_files.decode_text(uploaded.getvalue()) if uploaded else ""
         file_read = bool(input_text and input_text.strip())
         if uploaded and not file_read and st.session_state.get("file_without_text") != uploaded.file_id:
@@ -3805,9 +3837,19 @@ with st.container(key="card_input"):
 if "history" not in st.session_state:
     st.session_state.history = load_history()
 
-# Stored row key -> translated column header, in display order.
-_TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Level": "col_level",
-                  "Risk %": "col_risk", "Features": "col_signs", "Text": "col_text"}
+# Stored row key -> translated column header, in display order. The level is
+# last: on a phone the verdict, the risk and the start of the message are what
+# has to be seen without swiping the table (see BATCH_WIDTHS).
+_TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Risk %": "col_risk",
+                  "Text": "col_text", "Level": "col_level", "Features": "col_signs"}
+# Batch table, in px: together the three fit the 326px a 360px phone leaves.
+# The rows are high enough for several lines, because the verdict must never be
+# cut: "Анық белгілері жоқ" (no clear signs) would lose its "no". Streamlit 1.69
+# wraps the text of a cell only in a row higher than 4rem (68px here); at
+# 69px three lines show, and next to nothing of a fourth.
+BATCH_WIDTHS = {"Verdict": 140, "Risk %": 76, "Text": 110}
+BATCH_ROW_PX = 69
+BATCH_ROWS_SHOWN = 7  # more rows scroll inside the table
 
 
 def _people_table(df):
@@ -3829,18 +3871,39 @@ def scroll_to(el_id, token):
     every time."""
     st.iframe(PAGE_SCRIPT.replace("__BODY__", """
         /* check __TOKEN__ */
-        var tries = 0, moved = false;
-        ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(function (name) {
-            document.addEventListener(name, function () { moved = true; }, {once: true, passive: true});
-        });
+        var tries = 0, moved = false, place = null, cut = false;
+        var page = document.querySelector('[data-testid="stMain"]') || document.scrollingElement;
+        var signs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+        // The person moves the page or presses something: from now on it stays
+        // where it is. A scroll of ours that is still running stops as well:
+        // it slid "Check something else" away from under the finger, the press
+        // was lost and the old verdict stayed. Not for the Check button (a
+        // double tap) and a held key: those still wait for the verdict.
+        function person(e) {
+            if (moved || e.repeat || (e.target.closest && e.target.closest('[data-testid="stFormSubmitButton"]'))) return;
+            moved = true;
+            if (place !== null) page.scrollTop = page.scrollTop;
+        }
+        signs.forEach(function (name) { document.addEventListener(name, person, {capture: true, passive: true}); });
+        setTimeout(function () {
+            signs.forEach(function (name) { document.removeEventListener(name, person, {capture: true}); });
+        }, 5000);
+        // Where the result stands in the page, however far the page is scrolled.
+        function placeOf(el) { return el.getBoundingClientRect().top + page.scrollTop; }
         function show(el) {
             var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            place = placeOf(el);
+            cut = page.scrollHeight - page.clientHeight < place - window.innerHeight / 2;  // still too short to get there
             el.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
         }
         function go() {
+            if (moved) return;
             var el = document.getElementById('__ID__');
             if (!el) { if (++tries < 20) setTimeout(go, 150); return; }
-            show(el);
+            // Above the window already: Check, just pressed, is higher up than
+            // the verdict, so someone has gone past it before this script was
+            // here (a quick flick on a slow phone). Do not take them back.
+            if (el.getBoundingClientRect().top < 0) place = placeOf(el); else show(el);
             el.focus({preventScroll: true});
         }
         // The Check button gets focus back when the form re-enables it,
@@ -3852,9 +3915,13 @@ def scroll_to(el_id, token):
                 el.focus({preventScroll: true});
             }
             // What was above it (an old warning, the text box) can go after
-            // the scroll and pull it out of view: show it again.
+            // the scroll and pull it out of view: show it again. Only then: if
+            // it stands where it stood, the page was scrolled on purpose, by
+            // something that sends no event above (a screen reader, voice
+            // control), and jumping back would take the next press away.
             var top = el ? el.getBoundingClientRect().top : 0;
-            if (!moved && document.activeElement === el && (top < 0 || top > window.innerHeight / 2)) show(el);
+            if (!moved && document.activeElement === el && (top < 0 || top > window.innerHeight / 2)
+                && (cut || Math.abs(placeOf(el) - place) > 2)) show(el);
         }
         setTimeout(go, 250);
         setTimeout(refocus, 1200);
@@ -3944,7 +4011,9 @@ if mode == "batch" and "batch_result" in st.session_state:
         st.warning(T["batch_truncated"].format(total=b["total"], shown=len(b["rows"])))
     if b["cells_cut"]:
         st.warning(T["batch_cells_truncated"].format(max_chars=MAX_INPUT_CHARS))
-    st.dataframe(_people_table(results_df), width="stretch", hide_index=True)
+    st.dataframe(_people_table(results_df), width="stretch", hide_index=True, row_height=BATCH_ROW_PX,
+                 height="content" if len(results_df) <= BATCH_ROWS_SHOWN else int((BATCH_ROWS_SHOWN + 0.5) * BATCH_ROW_PX),
+                 column_config={T[_TABLE_HEADERS[k]]: st.column_config.Column(width=px) for k, px in BATCH_WIDTHS.items()})
     csv_safe_results_df = results_df.assign(Text=results_df["Text"].apply(sanitize_for_csv))
 
     # Counted by the same verdict the rows show (risk_level), so a
