@@ -126,11 +126,42 @@ class RulesTest {
             "https://kaspi.kz:even@evil.com",
             "https://вход.com?.kaspi.kz",
             "http://185.22.1.4/kaspi.kz",
+            "вход.evil.biz",
+            "вход.evil.dev",
+            "вход.evil.academy/login",
+            "evil.academy-",
+            "вход.evil.academy- вход",
+            "вход.kaspi.biz",
+            "вход.kаspi.biz", // Cyrillic а
+            "вход.biz",
+            "Срок 5 мин.evil.academy",
+            "код...evil.academy",
+            "kaspi.kz.evil.biz",
+            "kaspi.kz@evil.biz",
+            "kaspi.католик",
+            "1.2.3.4",
+            "1.2.3.4/a",
+            "185.22.1.4:8080/kaspi.kz",
+            "Срок 5 мин.1.2.3.4",
+            "kaspi。kz", // a browser reads 。 as a dot
+            "evil。biz",
+            "evil．biz",
+            "evil｡biz",
         )
         for (d in official) assertTrue(d, rules.isCodeNotification("Ваш код 4821. Никому не сообщайте. $d"))
         for (d in lookalike) assertFalse(d, rules.isCodeNotification("Ваш код 4821. Никому не сообщайте. $d"))
         for (t in listOf("Код 4821.Никому не сообщайте.Kaspi.kz", "Код для входа в kaspi.kz.Никому не сообщайте: 4821")) {
             assertTrue(t, rules.isCodeNotification(t))
+        }
+        // an amount, a date or a glued sentence is not an outside address
+        for (d in listOf(
+            "www.kaspi.kz", "kaspi.kz-", "halykbank.kz", "egov.kz", "1414.kz", "Срок 5 мин.Kaspi Bank",
+            "Срок 5 мин.Kaspi.kz", "Срок 5 мин.www.kaspi.kz/a", "Сумма 1.500 тг", "Сумма 12.500,00 KZT",
+            "Сумма 1.500.000.000 тг", "27.12.2026 18:02", "v1.2", "v1.2.3.4", "Т.е. никому", "г.Алматы",
+            "ТОО Ромашка.Код действует 5 мин",
+        )) {
+            assertTrue(d, rules.isCodeNotification("Код: 4821. Никому не сообщайте код. $d"))
+            assertTrue(d, rules.isCodeNotification("Kod: 4821. Nikomu ne soobshchayte kod. $d"))
         }
     }
 }

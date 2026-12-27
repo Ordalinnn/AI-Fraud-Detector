@@ -226,16 +226,25 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
     /** [text] is the ORIGINAL message: every link and address in it leads to
      *  an official site, and every address the cleaned text shows was really
      *  written that way (fraud_logic._code_addresses_are_official): "hоme.kz"
-     *  with a Cyrillic "о" and "h0me.kz" are "home.kz" only after cleaning. */
+     *  with a Cyrillic "о" and "h0me.kz" are "home.kz" only after cleaning.
+     *  Behind a Cyrillic word, a Latin name with a Latin ending is an address
+     *  whatever the ending is ("вход.evil.biz"). A single Latin word there may
+     *  be a new sentence ("5 мин.Kaspi"), so "вход.biz" takes a list of endings. */
     private fun codeAddressesAreOfficial(text: String, cleaned: String): Boolean {
         val t = text.lowercase()
+        val c = cleaned.lowercase()
+        if (t.any { it in "\u3002\uff0e\uff61" }) return false // browsers read these as "."
+        for (shown in listOf(t, c)) {
+            if (CODE_IP.containsMatchIn(shown)) return false
+            if (!CODE_HIDDEN_DOMAIN.findAll(shown).all { isOfficialSmsDomain(it.groups[2]!!.value) }) return false
+        }
         for (url in extractUrls(t)) {
             val host = CODE_URL_HOST.matchEntire(url.trimEnd { it in ".,;:!?)\"'\u00bb\u201d" }) ?: return false
             if (!isOfficialSmsDomain(host.groupValues[1])) return false
         }
         if (!CODE_ADDRESS.findAll(t).all { isOfficialSmsDomain(it.value) }) return false
-        val written = CODE_DOTTED_WORD.findAll(t).map { it.value.replace(CODE_NEXT_SENTENCE, "") }.toSet()
-        return CODE_DOMAIN.findAll(cleaned.lowercase()).all { it.groups[2]!!.value in written }
+        val written = CODE_DOTTED_WORD.findAll(t).map { it.value.replace(CODE_NEXT_SENTENCE, "").trimEnd('-') }.toSet()
+        return CODE_DOMAIN.findAll(c).all { it.groups[2]!!.value in written }
     }
 
     // ---------- warning language ----------
@@ -312,13 +321,18 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
         private val CODE_PHONE = Regex(
             "\\+[$D][$D$S\\-()]{9,}|(^|[^$D])8[$S\\-()]*[$D]{3}[$S\\-()]*[$D]{3}[$S\\-()]*[$D]{2}[$S\\-()]*[$D]{2}"
         )
-        private val CODE_DOMAIN = Regex("(^|[^a-z0-9@.\\-])((?:[a-z0-9\\-]+\\.)+[a-z]{2,})(?![a-z0-9\\-])")
+        private val CODE_DOMAIN = Regex("(^|[^a-z0-9@.\\-])((?:[a-z0-9\\-]+\\.)+[a-z]{2,})(?!-*[a-z0-9])")
         private val CODE_URL_HOST = Regex("(?:https?://)?([a-z0-9.\\-]+)(?::[0-9]+)?(?:[/?#].*)?")
         private val CODE_ADDRESS = Regex(
             "[$W\\-]+(?:\\.[$W\\-]+)*\\." +
                 "(?:ru|kz|com|net|org|info|xyz|top|site|online|live|icu|click|by|ua|io|me|co" +
                 "|shop|store|app|pro|cc|vip|link|club|space|website|su|xn--[a-z0-9\\-]+" +
-                "|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва)$B1"
+                "|biz|dev|mobi|tech|fun|lol|buzz|cyou|sbs|cfd|bond|monster|ai|gg|pw|ws|tk|ml|ga|cf|gq|eu|cn|uz|kg|tj" +
+                "|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва|католик)$B1"
+        )
+        private val CODE_HIDDEN_DOMAIN = Regex("(^|[^a-z0-9@\\-])\\.((?:[a-z0-9\\-]+\\.)+[a-z]{2,})(?!-*[a-z0-9])")
+        private val CODE_IP = Regex( // four numbers up to 255: not a date, an amount or "v1.2.3.4" ("в1.2.3.4" once cleaned)
+            "(^|[^a-zв0-9.]|[^0-9]\\.)(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![a-z0-9]|\\.[0-9])"
         )
         private val CODE_DOTTED_WORD = Regex("[$W\\-]+(?:\\.[$W\\-]+)+")
         private val CODE_NEXT_SENTENCE = Regex("\\.[а-яёәғқңөұүһі]+$") // no space after the full stop

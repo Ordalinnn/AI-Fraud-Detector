@@ -107,6 +107,27 @@ LOOKALIKE_ADDRESSES = [
     "https://kaspi.kz:even@evil.com",
     "https://вход.com?.kaspi.kz",
     "http://185.22.1.4/kaspi.kz",
+    "вход.evil.biz",
+    "вход.evil.dev",
+    "вход.evil.academy/login",
+    "evil.academy-",
+    "вход.evil.academy- вход",
+    "вход.kaspi.biz",
+    "вход.kаspi.biz",  # Cyrillic а
+    "вход.biz",
+    "Срок 5 мин.evil.academy",
+    "код...evil.academy",
+    "kaspi.kz.evil.biz",
+    "kaspi.kz@evil.biz",
+    "kaspi.католик",
+    "1.2.3.4",
+    "1.2.3.4/a",
+    "185.22.1.4:8080/kaspi.kz",
+    "Срок 5 мин.1.2.3.4",
+    "kaspi。kz",  # a browser reads 。 as a dot
+    "evil。biz",
+    "evil．biz",
+    "evil｡biz",
 ]
 
 
@@ -128,6 +149,17 @@ def test_code_sms_without_a_space_after_the_full_stop_stays_genuine():
     for text in ["Код 4821.Никому не сообщайте.Kaspi.kz", "Код для входа в kaspi.kz.Никому не сообщайте: 4821",
                  "Код 4821.Никому не сообщайте.Halyk", "Kod 4821.Nikomu ne soobshchayte."]:
         assert fraud_logic.is_code_notification(text), text
+
+
+def test_code_sms_with_an_amount_a_date_or_a_glued_sentence_stays_genuine():
+    # nothing here is an outside address; the same list as in the other two files
+    for d in [
+        "www.kaspi.kz", "kaspi.kz-", "halykbank.kz", "egov.kz", "1414.kz", "Срок 5 мин.Kaspi Bank", "Срок 5 мин.Kaspi.kz",
+        "Срок 5 мин.www.kaspi.kz/a", "Сумма 1.500 тг", "Сумма 12.500,00 KZT", "Сумма 1.500.000.000 тг",
+        "27.12.2026 18:02", "v1.2", "v1.2.3.4", "Т.е. никому", "г.Алматы", "ТОО Ромашка.Код действует 5 мин",
+    ]:
+        assert fraud_logic.is_code_notification(f"Код: 4821. Никому не сообщайте код. {d}"), d
+        assert fraud_logic.is_code_notification(f"Kod: 4821. Nikomu ne soobshchayte kod. {d}"), d
 
 
 def test_no_official_sms_domain_is_reported_as_a_fake():

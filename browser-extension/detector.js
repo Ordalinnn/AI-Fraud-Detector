@@ -517,7 +517,7 @@ const CODE_OTHER_REQUEST = /(^|[^а-яе])(скажи|назови|продик�
 const CODE_EN_REQUEST = /(^|[^a-z])(reply|send it|tell it|give it|read it|forward it|share it|call us|call back)(?=[^a-z]|$)/gu;
 const CODE_EN_NEGATED_BEFORE = /(not|n't|never)\s+$/u;
 const CODE_PHONE = /\+\d[\d\s\-()]{9,}|(^|[^\d])8[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}/u;
-const CODE_DOMAIN = /(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?![a-z0-9\-])/gu;
+const CODE_DOMAIN = /(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?!-*[a-z0-9])/gu;
 // Banks that moved are listed under both addresses, the old one still
 // redirects (see fraud_logic.OFFICIAL_SMS_DOMAINS).
 const OFFICIAL_SMS_DOMAINS = WORD_LISTS.knownBrands.concat([
@@ -530,14 +530,21 @@ const OFFICIAL_SMS_DOMAINS = WORD_LISTS.knownBrands.concat([
 // ("hоme.kz" with a Cyrillic "о" and "h0me.kz" both become "home.kz") and
 // Cyrillic after an address is not seen as part of it ("kaspi.kz.вход.рф").
 // So the addresses are also read as they were written.
+// Behind a Cyrillic word, a Latin name with a Latin ending is an address
+// whatever the ending is ("вход.evil.biz"). A single Latin word there may be
+// a new sentence ("5 мин.Kaspi"), so "вход.biz" takes a list of endings.
 const CODE_URL_HOST = /^(?:https?:\/\/)?([a-z0-9.\-]+)(?::[0-9]+)?(?:[/?#].*)?$/u;
 const CODE_ADDRESS = new RegExp(
   "[" + PY_WORD + "\\-]+(?:\\.[" + PY_WORD + "\\-]+)*\\."
   + "(?:ru|kz|com|net|org|info|xyz|top|site|online|live|icu|click|by|ua|io|me|co"
   + "|shop|store|app|pro|cc|vip|link|club|space|website|su|xn--[a-z0-9\\-]+"
-  + "|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва)(?![" + PY_WORD + "])",
+  + "|biz|dev|mobi|tech|fun|lol|buzz|cyou|sbs|cfd|bond|monster|ai|gg|pw|ws|tk|ml|ga|cf|gq|eu|cn|uz|kg|tj"
+  + "|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва|католик)(?![" + PY_WORD + "])",
   "gu"
 );
+const CODE_HIDDEN_DOMAIN = /(^|[^a-z0-9@\-])\.((?:[a-z0-9\-]+\.)+[a-z]{2,})(?!-*[a-z0-9])/gu;
+// four numbers up to 255: not a date, an amount or "v1.2.3.4" ("в1.2.3.4" once cleaned)
+const CODE_IP = /(^|[^a-zв0-9.]|[^0-9]\.)(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![a-z0-9]|\.[0-9])/u;
 const CODE_DOTTED_WORD = new RegExp("[" + PY_WORD + "\\-]+(?:\\.[" + PY_WORD + "\\-]+)+", "gu");
 const CODE_NEXT_SENTENCE = /\.[а-яёәғқңөұүһі]+$/u;  // no space after the full stop
 
@@ -550,14 +557,20 @@ function isOfficialSmsDomain(d) {
 // that way.
 function codeAddressesAreOfficial(text, cleaned) {
   const t = text.toLowerCase();
+  cleaned = cleaned.toLowerCase();
+  if (/[\u3002\uff0e\uff61]/u.test(t)) return false;  // browsers read these as "."
+  for (const shown of [t, cleaned]) {
+    if (CODE_IP.test(shown)) return false;
+    for (const m of shown.matchAll(CODE_HIDDEN_DOMAIN)) if (!isOfficialSmsDomain(m[2])) return false;
+  }
   for (const url of extractUrls(t)) {
     const host = CODE_URL_HOST.exec(url.replace(/[.,;:!?)"'\u00bb\u201d]+$/, ""));
     if (!host || !isOfficialSmsDomain(host[1])) return false;
   }
   for (const m of t.matchAll(CODE_ADDRESS)) if (!isOfficialSmsDomain(m[0])) return false;
   const written = new Set();
-  for (const m of t.matchAll(CODE_DOTTED_WORD)) written.add(m[0].replace(CODE_NEXT_SENTENCE, ""));
-  for (const m of cleaned.toLowerCase().matchAll(CODE_DOMAIN)) if (!written.has(m[2])) return false;
+  for (const m of t.matchAll(CODE_DOTTED_WORD)) written.add(m[0].replace(CODE_NEXT_SENTENCE, "").replace(/-+$/, ""));
+  for (const m of cleaned.matchAll(CODE_DOMAIN)) if (!written.has(m[2])) return false;
   return true;
 }
 
