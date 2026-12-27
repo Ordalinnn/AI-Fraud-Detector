@@ -747,7 +747,7 @@ _CODE_EN_REQUEST = re.compile(
 )
 _CODE_EN_NEGATED_BEFORE = re.compile(r"(not|n't|never)\s+$")
 _CODE_PHONE = re.compile(r"\+\d[\d\s\-()]{9,}|(^|[^\d])8[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}")
-_CODE_DOMAIN = re.compile(r"(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?![a-z0-9\-])")
+_CODE_DOMAIN = re.compile(r"(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?!-*[a-z0-9])")
 # Banks that moved are listed under both addresses, the old one still redirects:
 # jusan.kz -> alataucitybank.kz, freedombank.kz -> bankffin.kz,
 # homecredit.kz -> home.kz. A domain must equal an entry or be its subdomain,
@@ -761,12 +761,22 @@ OFFICIAL_SMS_DOMAINS = KNOWN_BRANDS + [
 # into the genuine one ("hоme.kz" with a Cyrillic "о" and "h0me.kz" both become
 # "home.kz") and Cyrillic after an address is not seen as part of it
 # ("kaspi.kz.вход.рф"). So the addresses are also read as they were written.
+# Behind a Cyrillic word, a Latin name with a Latin ending is an address
+# whatever the ending is ("вход.evil.biz"). A single Latin word there may be a
+# new sentence ("5 мин.Kaspi"), so "вход.biz" takes a list of endings: common
+# ones that start no sentence, and every Cyrillic one that exists
+# (https://data.iana.org/TLD/tlds-alpha-by-domain.txt has no .банк or .қазақ).
 _CODE_URL_HOST = re.compile(r"(?:https?://)?([a-z0-9.\-]+)(?::[0-9]+)?(?:[/?#].*)?")
 _CODE_ADDRESS = re.compile(
     r"[\w\-]+(?:\.[\w\-]+)*\."
     r"(?:ru|kz|com|net|org|info|xyz|top|site|online|live|icu|click|by|ua|io|me|co"
     r"|shop|store|app|pro|cc|vip|link|club|space|website|su|xn--[a-z0-9\-]+"
-    r"|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва)(?!\w)"
+    r"|biz|dev|mobi|tech|fun|lol|buzz|cyou|sbs|cfd|bond|monster|ai|gg|pw|ws|tk|ml|ga|cf|gq|eu|cn|uz|kg|tj"
+    r"|рф|рус|қаз|бел|укр|срб|мкд|бг|ею|мон|дети|сайт|онлайн|орг|ком|москва|католик)(?!\w)"
+)
+_CODE_HIDDEN_DOMAIN = re.compile(r"(^|[^a-z0-9@\-])\.((?:[a-z0-9\-]+\.)+[a-z]{2,})(?!-*[a-z0-9])")
+_CODE_IP = re.compile(  # four numbers up to 255: not a date, an amount or "v1.2.3.4" ("в1.2.3.4" once cleaned)
+    r"(^|[^a-zв0-9.]|[^0-9]\.)(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![a-z0-9]|\.[0-9])"
 )
 _CODE_DOTTED_WORD = re.compile(r"[\w\-]+(?:\.[\w\-]+)+")
 _CODE_NEXT_SENTENCE = re.compile(r"\.[а-яёәғқңөұүһі]+$")  # no space after the full stop
@@ -780,15 +790,21 @@ def _code_addresses_are_official(text, cleaned):
     """`text` is the ORIGINAL message: every link and address in it leads to an
     official site, and every address the cleaned text shows was really written
     that way."""
-    t = text.lower()
+    t, cleaned = text.lower(), cleaned.lower()
+    if any(dot in t for dot in "\u3002\uff0e\uff61"):  # browsers read these as "."
+        return False
+    for shown in (t, cleaned):
+        if _CODE_IP.search(shown) or not all(
+                _is_official_sms_domain(m.group(2)) for m in _CODE_HIDDEN_DOMAIN.finditer(shown)):
+            return False
     for url in extract_urls(t):
         host = _CODE_URL_HOST.fullmatch(url.rstrip(".,;:!?)\"'\u00bb\u201d"))
         if not host or not _is_official_sms_domain(host.group(1)):
             return False
     if not all(_is_official_sms_domain(m.group()) for m in _CODE_ADDRESS.finditer(t)):
         return False
-    written = {_CODE_NEXT_SENTENCE.sub("", m.group()) for m in _CODE_DOTTED_WORD.finditer(t)}
-    return all(m.group(2) in written for m in _CODE_DOMAIN.finditer(cleaned.lower()))
+    written = {_CODE_NEXT_SENTENCE.sub("", m.group()).rstrip("-") for m in _CODE_DOTTED_WORD.finditer(t)}
+    return all(m.group(2) in written for m in _CODE_DOMAIN.finditer(cleaned))
 
 
 def _code_message_is_plain(text):
