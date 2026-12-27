@@ -70,6 +70,7 @@ class NotificationWatcher : NotificationListenerService() {
                     probability = r.probability,
                     words = r.suspiciousWords,
                     warningLanguage = r.warningLanguage,
+                    codeOutsideLink = r.codeOutsideLink,
                 )
                 store.addAlert(alert)
                 Alerts.show(this, alert)

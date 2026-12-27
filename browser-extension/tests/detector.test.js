@@ -591,6 +591,105 @@ test("a code SMS with an amount, a date or a glued sentence stays genuine", () =
   }
 });
 
+// The same two lists as in tests/test_bank_notifications.py and
+// android/app/src/test/java/kz/aifrauddetector/RulesTest.kt.
+const CODE_WITH_OUTSIDE_LINK = [
+  "Код: 4821. Никому не сообщайте код. вход.evil.biz",
+  "Код: 4821. Никому не сообщайте код. evil.biz",
+  "Код: 4821. Никому не сообщайте код. http://evil.biz/a",
+  "Код: 4821. Никому не сообщайте код. 1.2.3.4/a",
+  "Код: 4821. Никому не сообщайте код. kaspi。kz", // a browser reads 。 as a dot
+  "Код: 4821. Никому не сообщайте код. kаspi.kz", // Cyrillic а
+  "Код: 4821. Никому не сообщайте код. kaspi.кz", // Cyrillic к
+  "Код: 4821. Никому не сообщайте код. evil.academy",
+  "Код: 4821. Никому не сообщайте код. kaspi.kz@evil.biz",
+  "Код: 4821. Никому не сообщайте код. Kaspi-Login.Com",
+  "Код: 4821. Никому не сообщайте код. kolesa.kz", // genuine, but not on our list: yellow, not red
+  "Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com",
+  "Код: 4821. Никому не сообщайте код. evil.biz +7 701 222 33 44", // a phone number does not hide the address
+  "Растау коды: 4821. Кодты ешкімге айтпаңыз. evil.biz",
+  "Kod: 4821. Nikomu ne soobshchayte kod. evil.biz",
+  "Your verification code is 4821. Do not share it with anyone. evil.biz",
+  "Код 4821. Никому не сообщайте. Отмена платежа 50 000 тг: halyk-otmena.com",
+  "Списание 45 000 KZT. Код 4821, никому не сообщайте. Отменить: KASPI-BANK.XYZ",
+  "Оплата 45 000 KZT. Код 4821, никому не сообщайте. Если это не вы: halyk-help.site",
+  "Оплата 45 000 KZT kaspi-bank.xyz. Код 4821, никому не сообщайте", // next to the sum, but a look-alike
+  "Kaspi: код 4821 никому не говорите, вход с нового устройства. Это не вы? kaspi-help.top",
+  "Код: 4821. Никому не сообщайте код. HTTP://EVIL.BIZ/PAY 5000 тг",
+  "Код 4821. Никому не сообщайте код. Подтвердите получение 90 000 тг на egov-vyplata.site",
+  "Оплата 5000 KZT WILDBERRIES.RU. Код 4821, никому не сообщайте. Не вы? evil.biz", // only the shop is skipped
+];
+const CODE_WITHOUT_OUTSIDE_LINK = [
+  "Код: 4821. Никому не сообщайте код.",
+  "Код: 4821. Никому не сообщайте код. kaspi.kz",
+  "Код: 4821. Никому не сообщайте код. www.kaspi.kz",
+  "Код: 4821. Никому не сообщайте код. my.kaspi.kz",
+  "Код: 4821. Никому не сообщайте код. Подробнее: v.whatsapp.com/123456",
+  "Код: 4821. Никому не сообщайте код. +7 701 222 33 44",
+  "Код: 4821. Никому не сообщайте код, кроме сотрудника банка, который вам позвонит",
+  "Код: 4821. Никому не сообщайте код. 25.12.2026.Kaspi",
+  "Код: 4821. Никому не сообщайте код. Карта *1234.Kaspi",
+  "Код: 4821. Никому не сообщайте код. Срок 5 мин.Kaspi Bank",
+  "Код: 4821. Никому не сообщайте код. Сумма 1.500 тг",
+  "Код: 4821. Никому не сообщайте код. 27.12.2026 18:02",
+  "Код: 4821. Никому не сообщайте код. Kaspi Gold.Kod deistvuet 5 minut",
+  "Код: 4821. Никому не сообщайте код. KASPI GOLD.KOD DEISTVUET 5 MINUT",
+  "Код: 4821. Никому не сообщайте код.Онлайн заявка: kaspi.kz.Nikomu ne govorite",
+  "Код: 4821. Никому не сообщайте код. https://kaspi.kz.Спасибо",
+  "Код: 4821. Никому не сообщайте код. @kolesa.kz #4821", // the line phones read to fill in the code
+  "Your verification code is 4821. Do not share it with anyone.valid for 5 min",
+  "Подтвердите вход: evil.biz. Никому не сообщайте код", // no code
+  "Никому не сообщайте пароль. evil.biz", // no code
+  "Ваш код 4821: evil.biz", // does not say not to share it
+  "Kod: 482113. Oplata 5400.00 KZT WILDBERRIES.RU. Nikomu ne soobshchayte kod", // the shop of a purchase
+  "Halyk Bank: код 482113 для оплаты 12 500 KZT в WILDBERRIES.KZ. Никому не сообщайте код!",
+  "Код 482113. Сумма 5990 тг. OZON.RU. Не сообщайте код никому",
+  "Покупка: chocofood.kz 4500 тг. Код 4821. Никому не сообщайте",
+  "Код подтверждения 4821. Покупка ALIEXPRESS.COM 3 200 тг, карта *1234. Никому не говорите код",
+  "Код подтверждения 448190 для оплаты 12 500 ₸ в OZON.KZ. Не сообщайте код никому. Halyk Bank",
+  "Растау коды 4821. Төлем 5 400 ₸ WILDBERRIES.KZ. Кодты ешкімге айтпаңыз",
+  "Your verification code is 4821. Payment of 20.00 USD at SPOTIFY.COM. Do not share it with anyone",
+];
+
+test("a code SMS with an address outside the official list is found, and only that", () => {
+  const { isCodeWithOutsideLink, isCodeNotification } = require("../detector.js");
+  for (const text of CODE_WITH_OUTSIDE_LINK) {
+    assert.equal(isCodeWithOutsideLink(text), true, text);
+    assert.equal(isCodeNotification(text), false, text);
+  }
+  for (const text of [...CODE_WITHOUT_OUTSIDE_LINK, "", null]) assert.equal(isCodeWithOutsideLink(text), false, text);
+  const sms = (d) => `Ваш код 4821. Никому не сообщайте. ${d}`;
+  for (const d of LOOKALIKE_ADDRESSES) assert.equal(isCodeWithOutsideLink(sms(d)), true, d);
+  for (const d of OFFICIAL_ADDRESSES) assert.equal(isCodeWithOutsideLink(sms(d)), false, d);
+  // the same row as in the Python test
+  assert.deepEqual(matchingRows(readCsvTexts("data/bank/code_sms_check.csv"), isCodeWithOutsideLink), [32]);
+});
+
+test("a code SMS with an outside address is at least yellow, with the note instead of the warning one", () => {
+  const { analyzeText } = require("../detector.js");
+  const model = (p) => ({ analyze: () => ({ probability: p, suspiciousWords: [], scores: {} }) });
+  const text = "Код: 4821. Никому не сообщайте код. вход.evil.biz";
+  for (const [scorer, want] of [[model(0.14), 0.4], [model(0.45), 0.45], [model(0.93), 0.93]]) {
+    assert.equal(analyzeText(text, scorer).prob, want);
+  }
+  const r = analyzeText(text, model(0.14));
+  assert.equal(r.levelKey, "mid");
+  assert.equal(r.isFraud, false);
+  assert.equal(r.codeOutsideLink, true);
+  assert.equal(r.reasons[0], "codeOutsideLink");
+  for (const t of CODE_WITH_OUTSIDE_LINK) assert.ok(analyzeText(t).prob >= 0.4, t); // the rules only
+
+  const both = analyzeText("Осторожно, мошенники! Код: 4821. Никому не сообщайте код. evil.biz", model(0.14));
+  assert.equal(both.warningLanguage, true);
+  assert.ok(both.reasons.includes("codeOutsideLink") && !both.reasons.includes("warningLanguage"));
+
+  const genuine = analyzeText("Код: 4821. Никому не сообщайте код. kaspi.kz", model(0.9));
+  assert.equal(genuine.prob, 0.35);
+  assert.equal(genuine.codeNotification, true);
+  assert.equal(genuine.codeOutsideLink, false);
+  assert.ok(!genuine.reasons.includes("codeOutsideLink"));
+});
+
 test("a code SMS that points at a person, a chat, a link or a phone is not a notification", () => {
   const { isCodeNotification } = require("../detector.js");
   for (const text of [

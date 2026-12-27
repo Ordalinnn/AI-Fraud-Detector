@@ -50,15 +50,17 @@ class RulesTest {
         assertEquals(Golden.texts.size, JsonReader.num(c["texts"]).toInt())
         val code = JsonReader.ints(c["code"]).toSet()
         val warning = JsonReader.ints(c["warning"]).toSet()
+        val outsideLink = JsonReader.ints(c["outside_link"]).toSet()
         val bad = ArrayList<String>()
-        fun check(t: String, wantCode: Boolean, wantWarning: Boolean) {
+        fun check(t: String, wantCode: Boolean, wantWarning: Boolean, wantOutsideLink: Boolean) {
             if (rules.isCodeNotification(t) != wantCode) bad.add("code should be $wantCode: ${t.take(120)}")
             if (rules.hasWarningLanguage(t) != wantWarning) bad.add("warning should be $wantWarning: ${t.take(120)}")
+            if (rules.isCodeWithOutsideLink(t) != wantOutsideLink) bad.add("outside link should be $wantOutsideLink: ${t.take(120)}")
         }
-        Golden.texts.forEachIndexed { i, t -> check(t, i in code, i in warning) }
+        Golden.texts.forEachIndexed { i, t -> check(t, i in code, i in warning, i in outsideLink) }
         val extra = JsonReader.list(c["extra"]).map { JsonReader.list(it) }
-        assertTrue(extra.size >= 100)
-        for (e in extra) check(e[0] as String, e[1] as Boolean, e[2] as Boolean)
+        assertTrue(extra.size >= 100 && extra.any { it[3] as Boolean })
+        for (e in extra) check(e[0] as String, e[1] as Boolean, e[2] as Boolean, e[3] as Boolean)
         assertEquals("${bad.size} differ, first: ${bad.take(6)}", 0, bad.size)
     }
 
@@ -150,6 +152,8 @@ class RulesTest {
         )
         for (d in official) assertTrue(d, rules.isCodeNotification("Ваш код 4821. Никому не сообщайте. $d"))
         for (d in lookalike) assertFalse(d, rules.isCodeNotification("Ваш код 4821. Никому не сообщайте. $d"))
+        for (d in official) assertFalse(d, rules.isCodeWithOutsideLink("Ваш код 4821. Никому не сообщайте. $d"))
+        for (d in lookalike) assertTrue(d, rules.isCodeWithOutsideLink("Ваш код 4821. Никому не сообщайте. $d"))
         for (t in listOf("Код 4821.Никому не сообщайте.Kaspi.kz", "Код для входа в kaspi.kz.Никому не сообщайте: 4821")) {
             assertTrue(t, rules.isCodeNotification(t))
         }
@@ -163,5 +167,71 @@ class RulesTest {
             assertTrue(d, rules.isCodeNotification("Код: 4821. Никому не сообщайте код. $d"))
             assertTrue(d, rules.isCodeNotification("Kod: 4821. Nikomu ne soobshchayte kod. $d"))
         }
+    }
+
+    /** The same two lists as in tests/test_bank_notifications.py. */
+    @Test
+    fun codeSmsWithAnOutsideAddressIsFoundAndOnlyThat() {
+        for (t in listOf(
+            "Код: 4821. Никому не сообщайте код. вход.evil.biz",
+            "Код: 4821. Никому не сообщайте код. evil.biz",
+            "Код: 4821. Никому не сообщайте код. http://evil.biz/a",
+            "Код: 4821. Никому не сообщайте код. 1.2.3.4/a",
+            "Код: 4821. Никому не сообщайте код. kaspi。kz", // a browser reads 。 as a dot
+            "Код: 4821. Никому не сообщайте код. kаspi.kz", // Cyrillic а
+            "Код: 4821. Никому не сообщайте код. kaspi.кz", // Cyrillic к
+            "Код: 4821. Никому не сообщайте код. evil.academy",
+            "Код: 4821. Никому не сообщайте код. kaspi.kz@evil.biz",
+            "Код: 4821. Никому не сообщайте код. Kaspi-Login.Com",
+            "Код: 4821. Никому не сообщайте код. kolesa.kz", // genuine, but not on our list: yellow, not red
+            "Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com",
+            "Код: 4821. Никому не сообщайте код. evil.biz +7 701 222 33 44", // a phone number does not hide the address
+            "Растау коды: 4821. Кодты ешкімге айтпаңыз. evil.biz",
+            "Kod: 4821. Nikomu ne soobshchayte kod. evil.biz",
+            "Your verification code is 4821. Do not share it with anyone. evil.biz",
+            "Код 4821. Никому не сообщайте. Отмена платежа 50 000 тг: halyk-otmena.com",
+            "Списание 45 000 KZT. Код 4821, никому не сообщайте. Отменить: KASPI-BANK.XYZ",
+            "Оплата 45 000 KZT. Код 4821, никому не сообщайте. Если это не вы: halyk-help.site",
+            "Оплата 45 000 KZT kaspi-bank.xyz. Код 4821, никому не сообщайте", // next to the sum, but a look-alike
+            "Kaspi: код 4821 никому не говорите, вход с нового устройства. Это не вы? kaspi-help.top",
+            "Код: 4821. Никому не сообщайте код. HTTP://EVIL.BIZ/PAY 5000 тг",
+            "Код 4821. Никому не сообщайте код. Подтвердите получение 90 000 тг на egov-vyplata.site",
+            "Оплата 5000 KZT WILDBERRIES.RU. Код 4821, никому не сообщайте. Не вы? evil.biz", // only the shop is skipped
+        )) {
+            assertTrue(t, rules.isCodeWithOutsideLink(t))
+            assertFalse(t, rules.isCodeNotification(t))
+        }
+        for (t in listOf(
+            "Код: 4821. Никому не сообщайте код.",
+            "Код: 4821. Никому не сообщайте код. kaspi.kz",
+            "Код: 4821. Никому не сообщайте код. www.kaspi.kz",
+            "Код: 4821. Никому не сообщайте код. my.kaspi.kz",
+            "Код: 4821. Никому не сообщайте код. Подробнее: v.whatsapp.com/123456",
+            "Код: 4821. Никому не сообщайте код. +7 701 222 33 44",
+            "Код: 4821. Никому не сообщайте код, кроме сотрудника банка, который вам позвонит",
+            "Код: 4821. Никому не сообщайте код. 25.12.2026.Kaspi",
+            "Код: 4821. Никому не сообщайте код. Карта *1234.Kaspi",
+            "Код: 4821. Никому не сообщайте код. Срок 5 мин.Kaspi Bank",
+            "Код: 4821. Никому не сообщайте код. Сумма 1.500 тг",
+            "Код: 4821. Никому не сообщайте код. 27.12.2026 18:02",
+            "Код: 4821. Никому не сообщайте код. Kaspi Gold.Kod deistvuet 5 minut",
+            "Код: 4821. Никому не сообщайте код. KASPI GOLD.KOD DEISTVUET 5 MINUT",
+            "Код: 4821. Никому не сообщайте код.Онлайн заявка: kaspi.kz.Nikomu ne govorite",
+            "Код: 4821. Никому не сообщайте код. https://kaspi.kz.Спасибо",
+            "Код: 4821. Никому не сообщайте код. @kolesa.kz #4821", // the line phones read to fill in the code
+            "Your verification code is 4821. Do not share it with anyone.valid for 5 min",
+            "Подтвердите вход: evil.biz. Никому не сообщайте код", // no code
+            "Никому не сообщайте пароль. evil.biz", // no code
+            "Ваш код 4821: evil.biz", // does not say not to share it
+            "Kod: 482113. Oplata 5400.00 KZT WILDBERRIES.RU. Nikomu ne soobshchayte kod", // the shop of a purchase
+            "Halyk Bank: код 482113 для оплаты 12 500 KZT в WILDBERRIES.KZ. Никому не сообщайте код!",
+            "Код 482113. Сумма 5990 тг. OZON.RU. Не сообщайте код никому",
+            "Покупка: chocofood.kz 4500 тг. Код 4821. Никому не сообщайте",
+            "Код подтверждения 4821. Покупка ALIEXPRESS.COM 3 200 тг, карта *1234. Никому не говорите код",
+            "Код подтверждения 448190 для оплаты 12 500 ₸ в OZON.KZ. Не сообщайте код никому. Halyk Bank",
+            "Растау коды 4821. Төлем 5 400 ₸ WILDBERRIES.KZ. Кодты ешкімге айтпаңыз",
+            "Your verification code is 4821. Payment of 20.00 USD at SPOTIFY.COM. Do not share it with anyone",
+            "",
+        )) assertFalse(t, rules.isCodeWithOutsideLink(t))
     }
 }

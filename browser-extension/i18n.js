@@ -47,6 +47,7 @@ const TRANSLATIONS = {
     reasonLabels: {
       disguised: "The text is disguised: look-alike letters, digits or invisible characters (a trick to dodge filters)",
       warningLanguage: "Reads like an anti-fraud warning. Scammers open their messages the same way: if it asks for anything (money, a code, a link, an app, a call) it is a scam; if it asks for nothing, it may be an ordinary warning. If in doubt, call your bank or the police yourself",
+      codeOutsideLink: "This message with a code contains an address that is not on our list of banks and services. Fake messages often look like this. Don't open the address and don't enter the code there: if you requested the code yourself, enter it only where you requested it",
       hasLink: "A link was detected",
       urgentCount: "Urgent action words were found",
       secretCount: "Possible request for code / password / CVV",
@@ -121,6 +122,7 @@ const TRANSLATIONS = {
     reasonLabels: {
       disguised: "Текст замаскирован: латинские буквы, цифры или невидимые символы вместо обычных букв",
       warningLanguage: "Похоже на предупреждение о мошенниках. Мошенники начинают сообщения так же: если оно что-то просит (деньги, код, ссылку, приложение, звонок) — это обман; если ничего не просит, это может быть обычное предупреждение. Сомневаетесь — позвоните в банк или полицию сами",
+      codeOutsideLink: "В сообщении с кодом есть адрес, которого нет в нашем списке банков и сервисов. Так часто выглядят поддельные SMS. Не открывайте его и не вводите там код: если вы сами запрашивали код, введите его только там, где запрашивали",
       hasLink: "Обнаружена ссылка",
       urgentCount: "Есть срочный призыв к действию",
       secretCount: "Возможен запрос кода / пароля / CVV",
@@ -195,6 +197,7 @@ const TRANSLATIONS = {
     reasonLabels: {
       disguised: "Мәтін бүркемеленген: латын әріптері, цифрлар немесе көрінбейтін таңбалар",
       warningLanguage: "Алаяқтар туралы ескертуге ұқсайды. Алаяқтар да хабарламаларын осылай бастайды: бірдеңе сұраса (ақша, код, сілтеме, қосымша, қоңырау) — бұл алдау; ештеңе сұрамаса, бұл кәдімгі ескерту болуы мүмкін. Күмәндансаңыз, банкке немесе полицияға өзіңіз қоңырау шалыңыз",
+      codeOutsideLink: "Коды бар хабарламада банктер мен қызметтер тізімімізде жоқ мекенжай бар. Жалған SMS көбіне осылай көрінеді. Ол мекенжайды ашпаңыз және кодты сонда енгізбеңіз: кодты өзіңіз сұратқан болсаңыз, оны тек сұратқан жеріңізде ғана енгізіңіз",
       hasLink: "Сілтеме анықталды",
       urgentCount: "Шұғыл әрекетке шақыру бар",
       secretCount: "Код / пароль / CVV сұрауы мүмкін",

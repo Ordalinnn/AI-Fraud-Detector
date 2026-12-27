@@ -1241,3 +1241,70 @@ def test_nothing_a_visitor_sees_reads_the_servers_clock():
     assert [line.strip() for line in re.findall(r".*datetime\.now\(\).*", app)] == [
         '"Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),',
         'st.session_state["deep_analysis_last_click"] = datetime.now()']
+
+
+# ---------------------------------------------------------------------------
+# A one-time-code SMS with an address outside the official list
+# ---------------------------------------------------------------------------
+CODE_WITH_LINK = "Код: 4821. Никому не сообщайте код. вход.evil.biz"
+
+
+@pytest.mark.parametrize("text, model, shown", [
+    (CODE_WITH_LINK, 0.14, 0.4), (CODE_WITH_LINK, 0.45, 0.45), (CODE_WITH_LINK, 0.93, 0.93),
+    ("Код: 4821. Никому не сообщайте код. kaspi.kz", 0.93, 0.35), ("Код: 4821. Никому не сообщайте код.", 0.14, 0.14),
+    ("Привет, урок перенесли на пятницу", 0.14, 0.14),
+])
+def test_code_sms_with_an_outside_address_is_at_least_yellow(text, model, shown):
+    import numpy as np
+
+    names = ("is_code_notification", "CODE_NOTIFICATION_CAP", "is_code_with_outside_link", "CODE_OUTSIDE_LINK_FLOOR")
+    predict = _from_app("ensemble_predict", np=np, **{n: getattr(fraud_logic, n) for n in names}, fraud_model=SimpleNamespace(
+        score=lambda texts, feats: {"average": [model] * len(texts), "final": [model] * len(texts)}))["ensemble_predict"]
+    assert list(predict([{}, {}], [text, text])["final"]) == [shown, shown]
+    assert risk_level(fraud_logic.CODE_OUTSIDE_LINK_FLOOR)[0] == "mid"
+
+
+def test_outside_address_note_is_on_the_page_and_in_the_report(isolated_cwd, monkeypatch):
+    from streamlit.delta_generator import DeltaGenerator
+
+    files = []
+    monkeypatch.setattr(DeltaGenerator, "download_button", lambda self, label, data, *a, **k: files.append(str(data)))
+
+    def notes(name):
+        return {get_translations(lang)[name] for lang in LANG_OPTIONS}
+
+    outside, genuine, warning = map(notes, ("code_outside_link_note", "code_notification_note", "warning_language_note"))
+    assert len(outside) == 3
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    # warning language too: only the note about the address is shown
+    _submit_message(at, "Осторожно, мошенники! " + CODE_WITH_LINK)
+    assert not at.exception, at.exception
+    result = at.session_state["last_result"]
+    assert result["code_outside_link"] is True and result["warning_language"] is True
+    assert result["prob"] >= 0.4
+    for lang in LANG_OPTIONS:
+        files.clear()
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        note = get_translations(lang)["code_outside_link_note"]
+        assert [i.value for i in at.info if i.value in outside | genuine | warning] == [note]
+        assert note in next(f for f in files if "AI Fraud Detector Report" in f)
+
+    files.clear()
+    _submit_message(at, "Код: 4821. Никому не сообщайте код. kaspi.kz")
+    assert not at.exception, at.exception
+    assert at.session_state["last_result"]["code_outside_link"] is False
+    note = get_translations(lang)["code_notification_note"]
+    assert [i.value for i in at.info if i.value in outside | genuine | warning] == [note]
+    report = next(f for f in files if "AI Fraud Detector Report" in f)
+    assert note in report and not any(n in report for n in outside)
+
+
+def test_todo_steps_leave_the_link_to_the_note_about_it():
+    # the note says it with the exception: enter the code where you requested it
+    steps = _advice_ns()["todo_steps"]
+    found = {"has_link": 1, "secret_count": 1, "pressure_count": 1}
+    assert steps("mid", "mid_advice", found, "") == ["act_link", "act_code", "act_pause"]
+    assert steps("mid", "mid_advice", found, "", code_outside_link=True) == ["act_code", "act_pause"]
+    assert "act_link" not in steps("high", "bad_advice", found, "", code_outside_link=True)

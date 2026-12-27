@@ -63,6 +63,7 @@ fm = fraud_model
 from fraud_logic import (
     domain_flags, extract_features, risk_level, risk_percent, reason_keys, advice_key, highlight_text,
     sanitize_for_csv, is_code_notification, CODE_NOTIFICATION_CAP,
+    is_code_with_outside_link, CODE_OUTSIDE_LINK_FLOOR,
     has_warning_language,
 )
 from translations import LANG_OPTIONS, LANG_LABELS, OLD_LANG_MAP, DEFAULT_LANG, get_translations
@@ -2698,14 +2699,16 @@ def advice_actions(level, features, text, skip=()):
     return acts[:4] + (["act_already"] if level in ("high", "critical") else [])
 
 
-def todo_steps(level, advice, features, text, code_notification=False):
+def todo_steps(level, advice, features, text, code_notification=False, code_outside_link=False):
     """The numbered list under the advice, on the page and in the TXT report.
     A genuine-looking bank code notification gets no steps from its words:
     they read like a scam's ("don't open the link" for the bank's own name)
-    and would contradict the note that says what to do."""
+    and would contradict the note that says what to do. The note about an
+    outside address in a code SMS already says what to do with the link."""
     if code_notification:
         return ["act_already"] if level in ("high", "critical") else []
-    return advice_actions(level, features, text, ADVICE_SAYS.get(advice, ()))
+    skip = ADVICE_SAYS.get(advice, ()) + (("act_link",) if code_outside_link else ())
+    return advice_actions(level, features, text, skip)
 
 
 def one_line(value, limit=None):
@@ -3427,11 +3430,14 @@ def ensemble_predict(feats_list, texts):
     # strong scam signal (and every scam imitating this shape asks for the code
     # or names an exception), so the exception is narrow on purpose. The cap
     # only lowers the score, never raises it. See
-    # fraud_logic.is_code_notification().
+    # fraud_logic.is_code_notification(). A code SMS with an address outside
+    # the official list is raised to yellow instead (never lowered).
     finals = np.asarray(scores["final"], dtype=float).copy()
     for i, text in enumerate(texts):
         if is_code_notification(text):
             finals[i] = min(finals[i], CODE_NOTIFICATION_CAP)
+        elif is_code_with_outside_link(text):
+            finals[i] = max(finals[i], CODE_OUTSIDE_LINK_FLOOR)
     scores["final"] = finals
     return scores
 
@@ -4113,6 +4119,7 @@ if mode != "batch" and analyze and input_text.strip():
         "emoji": emoji,
         "explanations": explanations,
         "code_notification": is_code_notification(input_text),
+        "code_outside_link": is_code_with_outside_link(input_text),
         "warning_language": has_warning_language(input_text),
         "lang": lang,
     }
@@ -4224,7 +4231,8 @@ if mode != "batch" and "last_result" in st.session_state:
             st.warning(T[_advice], icon=":material/help:")
         else:
             st.info(T[_advice], icon=":material/info:")
-    _actions = todo_steps(level, _advice, r["features"], r["input_text"], r.get("code_notification"))
+    _actions = todo_steps(level, _advice, r["features"], r["input_text"], r.get("code_notification"),
+                          r.get("code_outside_link"))
     if _actions:
         # The advice above often says all but one of them: one is not numbered.
         _one = " todo-one" if len(_actions) == 1 else ""
@@ -4238,6 +4246,8 @@ if mode != "batch" and "last_result" in st.session_state:
     # that does: a real warning asks for nothing.
     if r.get("code_notification"):
         st.info(T["code_notification_note"], icon=":material/sms:")
+    elif r.get("code_outside_link"):
+        st.info(T["code_outside_link_note"], icon=":material/link:")
     elif r.get("warning_language"):
         st.info(T["warning_language_note"], icon=":material/campaign:")
     render_disclaimer()
@@ -4598,8 +4608,11 @@ with st.expander(T["specialists_title"], icon=":material/science:"):
         _vw, _vs, _, _ = VERDICT_BY_LEVEL[_lvl]
         _adv_key = advice_key(r["prob"], r["threshold"])
         # the same steps as on the page, a single one without a number there too
-        _steps = todo_steps(_lvl, _adv_key, r["features"], r["input_text"], r.get("code_notification"))
-        _advice = "\n".join([T[_adv_key]] + ([T["code_notification_note"]] if r.get("code_notification") else []) + [
+        _steps = todo_steps(_lvl, _adv_key, r["features"], r["input_text"], r.get("code_notification"),
+                            r.get("code_outside_link"))
+        _note = ("code_notification_note" if r.get("code_notification")
+                 else "code_outside_link_note" if r.get("code_outside_link") else None)
+        _advice = "\n".join([T[_adv_key]] + ([T[_note]] if _note else []) + [
             f"{i}. {T[a]}" if len(_steps) > 1 else T[a] for i, a in enumerate(_steps, 1)
         ])
         report = f"""

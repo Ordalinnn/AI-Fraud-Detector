@@ -184,6 +184,29 @@ class FlowTest {
     }
 
     @Test
+    fun codeSmsWithAnOutsideAddressIsShownWithItsNote() {
+        val sms = "com.google.android.apps.messaging"
+        post(sms, plain("Код: 4821. Никому не сообщайте код. kolesa.kz")) // yellow, no warning
+        assertEquals(0, warnings().size)
+        post(sms, plain("Полиция предупреждает: мошенники просят назвать код. Код: 4821. Никому не сообщайте код. evil.biz"))
+        assertTrue(Store(ctx).alerts().single().codeOutsideLink)
+        val shown = warnings().single().extras.getCharSequence(Notification.EXTRA_BIG_TEXT)!!
+        assertTrue("$shown", shown.contains(ctx.getString(R.string.note_code_outside_link)) &&
+            !shown.contains(ctx.getString(R.string.note_warning_language)))
+    }
+
+    /** A list saved by an older version has no "outside_link". */
+    @Test
+    fun alertsOfAnOlderVersionAreStillRead() {
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("alerts",
+            """[{"id":1,"time":2,"app":"SMS","text":"t","p":0.9,"words":["код"],"warning":true}]""").apply()
+        val old = Store.Alert(1, 2, "SMS", "t", 0.9, listOf("код"), warningLanguage = true)
+        assertEquals(listOf(old), Store(ctx).alerts())
+        Store(ctx).addAlert(old.copy(id = 2, codeOutsideLink = true))
+        assertEquals(listOf(true, false), Store(ctx).alerts().map { it.codeOutsideLink })
+    }
+
+    @Test
     fun removeAlertKeepsTheOthersInOrder() {
         val store = Store(ctx)
         for (i in 1..3) store.addAlert(Store.Alert(i, i.toLong(), "SMS", "t$i", 0.9, emptyList()))
@@ -308,6 +331,9 @@ class FlowTest {
             code.contains(ctx.getString(R.string.note_code_notification)))
         val warning = shown("Полиция предупреждает: мошенники просят назвать код из SMS. Никому не сообщайте коды.")
         assertTrue(warning, warning.contains(ctx.getString(R.string.note_warning_language)))
+        val outside = shown("Код: 4821. Никому не сообщайте код. вход.evil.biz")
+        assertTrue(outside, outside.contains(" 40% ") && outside.contains(ctx.getString(R.string.verdict_safe)) &&
+            outside.contains(ctx.getString(R.string.note_code_outside_link)))
     }
 
     private fun views(v: android.view.View): List<android.view.View> =

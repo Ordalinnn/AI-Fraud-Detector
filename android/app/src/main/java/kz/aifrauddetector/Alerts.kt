@@ -39,7 +39,11 @@ object Alerts {
         val snippet = alert.text.replace('\n', ' ').take(140)
         val body = context.getString(R.string.alert_body, alert.app, snippet)
         // the advice comes first: a phone cuts the end of a long notification
-        val note = if (alert.warningLanguage) "\n\n" + context.getString(R.string.note_warning_language) else ""
+        val note = when {
+            alert.codeOutsideLink -> "\n\n" + context.getString(R.string.note_code_outside_link)
+            alert.warningLanguage -> "\n\n" + context.getString(R.string.note_warning_language)
+            else -> ""
+        }
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(title)
