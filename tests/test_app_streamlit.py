@@ -773,6 +773,33 @@ def test_batch_results_stay_and_follow_the_language(isolated_cwd):
     assert "batch_result" not in at.session_state
 
 
+def test_batch_table_shows_verdict_risk_and_text_first_on_a_phone(isolated_cwd, monkeypatch):
+    # At 360-375 px the risk and the message were outside the visible part.
+    downloads = []
+    real = st.download_button
+    monkeypatch.setattr(st, "download_button", lambda label, data, **kw: (downloads.append(data), real(label, data, **kw))[1])
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.run()
+    at.selectbox(key="mode_select").set_value("batch").run()
+    _batch(at, "a.csv", f"text\n{SCAM.replace(',', '')}\nПривет купи хлеб\n".encode("utf-8"))
+    for lang in LANG_OPTIONS:
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        T = get_translations(lang)
+        names = [T[k] for k in ("col_verdict", "col_risk", "col_text")]
+        table = at.dataframe[0]
+        assert list(table.value) == names + [T["col_level"]]
+        config = json.loads(table.proto.columns)
+        # 326 px: a 360 px phone less the page's margins and the table's border
+        assert sum(config[n]["width"] for n in names) <= 326
+        # Higher than 4rem, or the words do not wrap and the verdict is cut
+        rem = tomllib.loads((Path(APP_PATH).parent / ".streamlit" / "config.toml").read_text(encoding="utf-8"))["theme"]["baseFontSize"]
+        assert table.proto.row_height > 4 * rem
+    # The file for download keeps its columns and their order
+    csvs = [d for d in downloads if isinstance(d, bytes) and d.startswith(b"Text,Risk %,Level,Verdict")]
+    assert len(csvs) >= len(LANG_OPTIONS)
+
+
 def test_batch_reads_a_windows_file_and_never_links_its_header(isolated_cwd):
     at = AppTest.from_file(APP_PATH, default_timeout=180)
     at.run()
@@ -872,7 +899,7 @@ def test_batch_uses_the_chosen_column_and_names_it_with_the_results(isolated_cwd
     at.selectbox(key="mode_select").set_value("batch").run()
     data = "from,note,n\nБанк,Срочно, отправьте код,1\nМама,Купи хлеб,2\n".encode("utf-8")
     _batch(at, "a.csv", data, column=" note ")
-    assert list(at.dataframe[0].value.iloc[:, -1]) == ["Срочно, отправьте код", "Купи хлеб"]
+    assert list(at.dataframe[0].value[get_translations(at.session_state["lang"])["col_text"]]) == ["Срочно, отправьте код", "Купи хлеб"]
 
     # The name typed next reaches the page only with the button, so the results
     # say which column they are for.
@@ -882,7 +909,7 @@ def test_batch_uses_the_chosen_column_and_names_it_with_the_results(isolated_cwd
     assert f"{label}: from" in [c.value for c in at.caption]
     # The loose piece goes to the chosen column, not to the one with the
     # longest cells, which would be taken without a choice.
-    assert list(at.dataframe[0].value.iloc[:, -1]) == ["Банк,Срочно, отправьте код", "Мама"]
+    assert list(at.dataframe[0].value[get_translations(at.session_state["lang"])["col_text"]]) == ["Банк,Срочно, отправьте код", "Мама"]
     _batch(at, "a.csv", data, column="other")
     assert "batch_result" not in at.session_state and not at.dataframe
 

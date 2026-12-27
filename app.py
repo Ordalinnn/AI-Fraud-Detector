@@ -3805,9 +3805,19 @@ with st.container(key="card_input"):
 if "history" not in st.session_state:
     st.session_state.history = load_history()
 
-# Stored row key -> translated column header, in display order.
-_TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Level": "col_level",
-                  "Risk %": "col_risk", "Features": "col_signs", "Text": "col_text"}
+# Stored row key -> translated column header, in display order. The level is
+# last: on a phone the verdict, the risk and the start of the message are what
+# has to be seen without swiping the table (see BATCH_WIDTHS).
+_TABLE_HEADERS = {"Time": "col_time", "Verdict": "col_verdict", "Risk %": "col_risk",
+                  "Text": "col_text", "Level": "col_level", "Features": "col_signs"}
+# Batch table, in px: together the three fit the 326px a 360px phone leaves.
+# The rows are high enough for several lines, because the verdict must never be
+# cut: "Анық белгілері жоқ" (no clear signs) would lose its "no". Streamlit 1.69
+# wraps the text of a cell only in a row higher than 4rem (68px here); at
+# 69px three lines show, and next to nothing of a fourth.
+BATCH_WIDTHS = {"Verdict": 140, "Risk %": 76, "Text": 110}
+BATCH_ROW_PX = 69
+BATCH_ROWS_SHOWN = 7  # more rows scroll inside the table
 
 
 def _people_table(df):
@@ -3966,7 +3976,9 @@ if mode == "batch" and "batch_result" in st.session_state:
         st.warning(T["batch_truncated"].format(total=b["total"], shown=len(b["rows"])))
     if b["cells_cut"]:
         st.warning(T["batch_cells_truncated"].format(max_chars=MAX_INPUT_CHARS))
-    st.dataframe(_people_table(results_df), width="stretch", hide_index=True)
+    st.dataframe(_people_table(results_df), width="stretch", hide_index=True, row_height=BATCH_ROW_PX,
+                 height="content" if len(results_df) <= BATCH_ROWS_SHOWN else int((BATCH_ROWS_SHOWN + 0.5) * BATCH_ROW_PX),
+                 column_config={T[_TABLE_HEADERS[k]]: st.column_config.Column(width=px) for k, px in BATCH_WIDTHS.items()})
     csv_safe_results_df = results_df.assign(Text=results_df["Text"].apply(sanitize_for_csv))
 
     # Counted by the same verdict the rows show (risk_level), so a
