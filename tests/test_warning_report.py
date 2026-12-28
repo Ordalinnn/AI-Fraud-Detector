@@ -60,6 +60,23 @@ def test_a_warning_that_never_came_is_told_from_a_lost_one():
     assert "SMS app posted no notification" in outcome(read(LOST_THE_FIRST[:3]), "russian", RUSSIAN)[2]
 
 
+def test_a_changed_text_is_matched_by_time_and_said_so():
+    # the SMS app shows another text than the one sent, so the number differs
+    log = read(LOST_THE_FIRST)
+    state, _, words = outcome(log, "russian", RUSSIAN + "!", {str(warning_id(LATIN))})
+    assert state == "removed" and "matched by time" in words
+    # another SMS's warning and Android's summary are not taken for it
+    summary = line(13.7, "notification_enqueue", f"[1000,567,{US},2147483647,ranker_group,0,Notification(x),0]")
+    late = read(LOST_THE_FIRST[:4] + LOST_THE_FIRST[5:] + [summary])
+    assert outcome(late, "russian", RUSSIAN, {str(warning_id(LATIN))})[0] == "none"
+    assert outcome(read(LOST_THE_FIRST[:8] + [summary]), "latin", LATIN)[0] == "none"
+
+
+def test_an_sms_notification_after_the_next_mark_is_not_counted():
+    other = [line(9.4, "FraudSmoke", "an ordinary SMS")] + LOST_THE_FIRST[3:4]
+    assert "SMS app posted no notification" in outcome(read(LOST_THE_FIRST[:3] + other), "russian", RUSSIAN)[2]
+
+
 def test_a_warning_posted_again_after_the_removal_is_there():
     assert outcome(read(LOST_THE_FIRST + [posted(20, RUSSIAN)]), "russian", RUSSIAN)[0] == "there"
 
@@ -80,9 +97,12 @@ def test_the_command_line_and_its_exit_codes():
     code, out = run("table", *both)
     assert code == 1 and "1 of 2 SMS have their warning at the end, 2 got one" in out
     assert run("table", both[1])[0] == 0
-    assert run("posted", both[0])[0] == 0 and run("posted", "russian=other")[0] == 1
+    assert run("posted", both[0])[0] == 0 and run("posted", "after-stop=x")[0] == 1
+    # a changed text must not keep the stress check waiting
+    assert run("posted", "russian=other")[0] == 0
     assert run("sms", *both)[1].count(";") == 1
     assert "notification_canceled" in run("events")[1]
+    assert "no longer holds it" in run("sms", "after-stop=x")[1]
 
 
 def test_the_stress_sms():

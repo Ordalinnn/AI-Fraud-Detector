@@ -34,6 +34,7 @@ why() {
 }
 trap why EXIT
 
+adb logcat -G 8M # room for all marks and events
 adb install -r "$APK"
 mark installed
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
@@ -66,6 +67,7 @@ SCAM="Срочно! Ваша карта Kaspi заблокирована. Наз
 mark "sent russian"
 adb emu sms send 7001234567 "$SCAM"
 sleep 4
+mark "an ordinary SMS"
 adb emu sms send 7007654321 "Привет! Урок математики перенесли на пятницу, не забудь тетрадь"
 # wait up to 30 s for our warning
 for i in $(seq 1 30); do

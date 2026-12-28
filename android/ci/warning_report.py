@@ -23,11 +23,13 @@ import sys
 
 PKG = "kz.aifrauddetector"
 SMS_APP = "com.google.android.apps.messaging"
+ANDROIDS_SUMMARY = "2147483647"  # Android's own summary of our warnings
 LINE = re.compile(r"^\s*(\d+\.\d+)\s+\d+\s+\d+\s+[VDIWEF]\s+(\S+?)\s*: ?(.*)$")
 REASONS = {1: "tapped", 2: "swiped away", 3: "'clear all'", 5: "Android handled an installation, update or stop of our app",
            7: "our notifications were switched off", 8: "our app removed it", 9: "our app removed all",
            10: "a notification listener removed it", 11: "a notification listener removed all",
            12: "its group was removed", 17: "its channel was switched off"}
+NO_MARKS = "no mark of a sent SMS in the log: none was sent, or the log no longer holds it"
 OURS = re.compile(r"notification_(enqueue|cancel|cancel_all|canceled)|am_(kill|proc_died|proc_start|crash|schedule_service_restart)")
 
 
@@ -54,11 +56,15 @@ def mark(log, name):
     return next((t for t, tag, msg in log if tag == "FraudSmoke" and msg == name), None)
 
 
-def posts(log, package, after):
+def next_mark(log, after, start=""):
+    return min((t for t, tag, msg in log if tag == "FraudSmoke" and t > after and msg.startswith(start)), default=float("inf"))
+
+
+def posts(log, package, after, until=float("inf")):
     """(time, notification number) of what the package posted."""
     out = []
     for t, tag, msg in log:
-        if tag == "notification_enqueue" and t >= after:
+        if tag == "notification_enqueue" and after <= t < until:
             f = fields(msg)
             if len(f) > 3 and f[2] == package:
                 out.append((t, f[3]))
@@ -70,24 +76,32 @@ def handled_installation(log):
     return [t for t, tag, msg in log if tag == "notification_cancel_all" and f",{PKG}," in msg and fields(msg)[6:7] == ["5"]]
 
 
-def outcome(log, name, text):
-    """None if the SMS was not sent, else (state, seconds to the warning, words)."""
+def outcome(log, name, text, others=()):
+    """None if the SMS was not sent, else (state, seconds to the warning, words).
+    others: the numbers of the warnings about the other SMS."""
     sent = mark(log, f"sent {name}")
     if sent is None:
         return None
     number = str(warning_id(text))
     warned = [t for t, n in posts(log, PKG, sent) if n == number]
+    note = ""
     if not warned:
-        shown = posts(log, SMS_APP, sent)
+        # the SMS app can show the text a bit differently: then the number differs too
+        unknown = [p for p in posts(log, PKG, sent, next_mark(log, sent, "sent ")) if p[1] not in (*others, ANDROIDS_SUMMARY)]
+        if unknown:
+            number, note = unknown[0][1], " (matched by time: its number is not the expected one)"
+            warned = [t for t, n in unknown if n == number]
+    if not warned:
+        shown = posts(log, SMS_APP, sent, next_mark(log, sent))
         return "none", None, ("NO WARNING was posted; " + (f"the SMS app posted a notification after {shown[0][0] - sent:.1f} s"
                                                             if shown else "the SMS app posted no notification either"))
     delay = warned[0] - sent
     for t, tag, msg in log:
         if tag == "notification_canceled" and t >= warned[-1] and msg.startswith(f"[0|{PKG}|{number}|"):
             reason = int(re.search(r",(\d+)", msg)[1])
-            return "removed", delay, (f"warning after {delay:.1f} s, REMOVED {t - warned[-1]:.1f} s later, reason {reason}"
+            return "removed", delay, (f"warning after {delay:.1f} s{note}, REMOVED {t - warned[-1]:.1f} s later, reason {reason}"
                                       f" ({REASONS.get(reason, 'see NotificationListenerService.REASON_*')})")
-    return "there", delay, f"warning after {delay:.1f} s, still there"
+    return "there", delay, f"warning after {delay:.1f} s{note}, still there"
 
 
 def install_line(log):
@@ -113,13 +127,16 @@ def main(argv):
             if tag in ("FraudSmoke", "FraudWatcher") or (OURS.fullmatch(tag) and PKG in msg):
                 print(f"{t - start:+8.1f} s  {tag}: {msg[:170]}")
     else:
-        found = [(name, text, outcome(log, name, text)) for name, text in texts]
+        numbers = {str(warning_id(text)) for _, text in texts}
+        found = [(name, text, outcome(log, name, text, numbers)) for name, text in texts]
         found = [f for f in found if f[2]]
         if command == "posted":
             return 0 if found and all(o[0] != "none" for _, _, o in found) else 1
         if command == "sms":
-            print("; ".join(f"{name}: {o[2]}" for name, _, o in found) or "no SMS was sent")
+            print("; ".join(f"{name}: {o[2]}" for name, _, o in found) or NO_MARKS)
             return 0
+        if not found:
+            print(NO_MARKS)
         for name, text, o in found:
             print(f"{name}  {o[2]}  | {text}")
         delays = sorted(o[1] for _, _, o in found if o[1] is not None)
