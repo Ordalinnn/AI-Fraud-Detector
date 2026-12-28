@@ -317,11 +317,16 @@ class FlowTest {
     @Test
     fun manualCheckShowsTheVerdictAndTheNotes() {
         val root = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.decorView
+        val verdicts = listOf(R.string.verdict_fraud, R.string.verdict_caution, R.string.verdict_safe).map { ctx.getString(it) }
+        val colors = mutableMapOf<String, Int>()
         fun shown(message: String): String {
             views(root).filterIsInstance<android.widget.EditText>().single().setText(message)
             findButton(root, ctx.getString(R.string.btn_check)).performClick()
-            return views(root).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
-                .single { it.contains(ctx.getString(R.string.verdict_fraud)) || it.contains(ctx.getString(R.string.verdict_safe)) }
+            val view = views(root).filterIsInstance<android.widget.TextView>()
+                .single { v -> verdicts.any { v.text.toString().contains(it) } }
+            val text = view.text.toString()
+            colors[verdicts.single { text.contains(it) }] = view.currentTextColor // one verdict, not two
+            return text
         }
         val scam = shown("Ваша карта заблокирована, назовите код из SMS")
         assertTrue(scam, scam.contains(ctx.getString(R.string.verdict_fraud)) && scam.contains("заблокирована"))
@@ -332,8 +337,9 @@ class FlowTest {
         val warning = shown("Полиция предупреждает: мошенники просят назвать код из SMS. Никому не сообщайте коды.")
         assertTrue(warning, warning.contains(ctx.getString(R.string.note_warning_language)))
         val outside = shown("Код: 4821. Никому не сообщайте код. вход.evil.biz")
-        assertTrue(outside, outside.contains(" 40% ") && outside.contains(ctx.getString(R.string.verdict_safe)) &&
+        assertTrue(outside, outside.contains(" 40% ") && outside.contains(ctx.getString(R.string.verdict_caution)) &&
             outside.contains(ctx.getString(R.string.note_code_outside_link)))
+        assertEquals("$colors", 3, colors.values.toSet().size) // each verdict has its own color
     }
 
     private fun views(v: android.view.View): List<android.view.View> =

@@ -18,7 +18,17 @@ enum class Sensitivity(val threshold: Double) {
      *  warning at any setting. */
     fun warns(r: MessageScorer.Result): Boolean = r.probability >= threshold && !r.codeNotification
 
+    /** The middle verdict of the manual check: no warning, but too much for
+     *  "few signs of fraud". A real one-time-code SMS keeps its own note. */
+    fun cautions(r: MessageScorer.Result): Boolean =
+        r.probability >= CAUTION_FROM && !warns(r) && !r.codeNotification
+
     companion object {
+        /** Where the site's yellow level starts (fraud_logic.risk_level at its
+         *  default threshold). The same at every setting: 0.6 of the
+         *  threshold, as there, would leave 40 % green at LOW. */
+        const val CAUTION_FROM = 0.3
+
         fun fromName(name: String?): Sensitivity = entries.firstOrNull { it.name == name } ?: NORMAL
     }
 }

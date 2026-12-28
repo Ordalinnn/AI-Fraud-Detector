@@ -144,6 +144,7 @@ class EnsembleScorerTest {
         assertTrue(low.codeOutsideLink && !low.codeNotification)
         assertEquals(FraudRules.CODE_OUTSIDE_LINK_FLOOR, low.probability, 0.0)
         assertFalse(Sensitivity.NORMAL.warns(low))
+        for (s in Sensitivity.entries) assertEquals("$s", s != Sensitivity.HIGH, s.cautions(low))
         // a higher score stays (0.99)
         val scam = scorer.analyze("Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com")
         assertTrue(scam.codeOutsideLink)
