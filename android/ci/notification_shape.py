@@ -1,9 +1,10 @@
-"""What the SMS app's notifications are made of, without their text.
+"""What a chat's notification in the SMS app is made of, without its text.
 
     adb shell dumpsys notification --noredact | notification_shape.py "text of an SMS"
 
-For warning_stress.sh: is there a time for each message, or only for the whole
-notification? A text is shown as its length, and as "the SMS" if it is that one.
+For warning_stress.sh: how many messages it has, and the time of each one. Our
+app tells a text sent again from the same message by that time. A text is shown
+as its length, and as "the SMS" if it is the given one.
 """
 import re
 import sys
@@ -36,4 +37,4 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     for shape in shapes(sys.stdin.read(), sys.argv[1]):
         if "the SMS" in shape:
-            print("  " + shape)
+            print(shape)

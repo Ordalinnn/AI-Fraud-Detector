@@ -13,7 +13,8 @@ marks ("FraudSmoke: sent latin"), all with the time of the same clock.
     warning_report.py table-no-wait ..    the same, but Android may remove them
                                           when it handles our installation
     warning_report.py after  MARK         how many warnings came after a mark
-    warning_report.py posted NAME=TEXT    exit code 0 once it was warned about
+    warning_report.py posted NAME=TEXT .. exit code 0 once the last of these SMS
+                                          was warned about
 
 Android 14 source, NotificationManagerService.mPackageIntentReceiver: when the
 message "a package was installed, updated or stopped" arrives, it removes all
@@ -140,7 +141,7 @@ def main(argv):
         found = [(name, text, outcome(until_repeated(log, name, text, texts), name, text, numbers)) for name, text in texts]
         found = [f for f in found if f[2]]
         if command == "posted":
-            return 0 if found and all(o[0] != "none" for _, _, o in found) else 1
+            return 0 if found and found[-1][2][0] != "none" else 1
         if command == "sms":
             print("; ".join(f"{name}: {o[2]}" for name, _, o in found) or NO_MARKS)
             return 0

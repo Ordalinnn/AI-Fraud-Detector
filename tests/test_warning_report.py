@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / "android" / "ci"
 sys.path.insert(0, str(CI))
+from notification_shape import shapes  # noqa: E402
 from warning_report import handled_installation, install_line, outcome, read, until_repeated, warning_id  # noqa: E402
 
 RUSSIAN = "Срочно! Ваша карта Kaspi заблокирована"
@@ -123,3 +124,24 @@ def test_the_stress_sms():
     assert len(texts) == len(set(texts)) == 20
     # one SMS holds 70 characters outside the Latin alphabet, 160 in it
     assert all(len(t) <= (160 if t.isascii() else 70) and t == t.strip() for t in texts)
+
+
+def test_the_shape_of_a_chat_has_times_and_no_text():
+    # the format of Android 14's "dumpsys notification --noredact"
+    dump = f"""
+    NotificationRecord(0x01: pkg={SMS} user=UserHandle{{0}} id=0 tag=x: Notification(channel=c))
+      flags=0x18
+            when=1798488586321
+            extras={{
+                android.title=String (+7 700 555 02 01)
+                android.text=String ({RUSSIAN})
+                android.messages=Parcelable[] (2)
+                  [0] Bundle[{{time=1798488516487, text={RUSSIAN}, sender=x}}]
+                  [1] Bundle[{{time=1798488586321, text=Ok, sender=x}}]
+            }}
+    NotificationRecord(0x02: pkg={US} user=UserHandle{{0}} id=1 tag=null: Notification(channel=c))
+            when=5
+"""
+    shape, = shapes(dump, RUSSIAN)
+    assert "[0] time 1798488516487, the SMS" in shape and "[1] time 1798488586321," in shape
+    assert "Kaspi" not in shape and "555" not in shape
