@@ -77,8 +77,9 @@ class FlowTest {
         assertTrue(a.probability >= 0.5)
 
         // WhatsApp re-posts the whole conversation with the next message:
+        nm.cancelAll()
         post("com.whatsapp", messaging("Привет, как дела?", scam, "Ок, жду"))
-        assertEquals("same scam must not be warned about twice", 1, Store(ctx).alerts().size)
+        assertEquals("same scam must not be warned about twice", 0, warnings().size)
     }
 
     @Test
@@ -128,20 +129,22 @@ class FlowTest {
         post(sms, plain("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"))
         assertEquals(1, Store(ctx).alerts().size)
 
+        // how many warnings the app posts once it is back
         fun restartedWith(vararg shade: Pair<Notification, Long>): Int {
+            nm.cancelAll()
             watcher = Robolectric.buildService(NotificationWatcher::class.java).create().get()
             for ((n, time) in shade) shadowOf(watcher).addActiveNotification(StatusBarNotification(
                 sms, sms, n.hashCode(), null, 10123, 0, 0, n, Process.myUserHandle(), time))
             watcher.onListenerConnected()
-            return Store(ctx).alerts().size
+            return warnings().size
         }
         val now = System.currentTimeMillis()
         val old = plain("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка") to now - 60_000
-        assertEquals("checked before the stop: no second warning", 1, restartedWith(old))
+        assertEquals("checked before the stop: no second warning", 0, restartedWith(old))
         val new = plain(scam) to now + 60_000
-        assertEquals("came while the app was stopped", 2, restartedWith(old, new))
+        assertEquals("came while the app was stopped", 1, restartedWith(old, new))
         assertEquals(scam, Store(ctx).alerts().first().text)
-        assertEquals("nothing new since", 2, restartedWith(old, new))
+        assertEquals("nothing new since", 0, restartedWith(old, new))
     }
 
     @Test
