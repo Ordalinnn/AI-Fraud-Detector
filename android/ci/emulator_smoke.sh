@@ -34,6 +34,16 @@ for i in $(seq 1 30); do
   sleep 1
 done
 
+# After an install Android removes all notifications of the app (reason 5). A
+# slow emulator can be late with it and then removes our warnings too, so wait
+# for it before the first SMS.
+cleaned=""
+for i in $(seq 1 60); do
+  adb logcat -d -b events | grep -qE "notification_cancel_all: \[[^,]*,[^,]*,$PKG,[^,]*,[^,]*,[^,]*,5," && cleaned=yes && break
+  sleep 1
+done
+[ -n "$cleaned" ] || echo "::warning title=emulator::Android's cleanup of our notifications after the install did not show up in the events log - it may still remove our warnings"
+
 # Different notifications of ours (key = user|package|id|...), in a dump
 ours_in() { grep -o "0|$PKG|[-0-9]*|" "$1" | sort -u | wc -l; }
 
@@ -64,9 +74,10 @@ sleep 3
 adb exec-out screencap -p > "$OUT/2_notifications.png"
 adb shell cmd statusbar collapse
 
-# Once this dump had none of our warnings, seconds after the loop above and the
-# screenshot had shown them. Why is not known, so dump again until they are
-# there, and describe the first bad dump in the log.
+# Twice this dump had none of our warnings, seconds after the loop above had
+# seen them. Probably Android's cleanup after the install came late (now we wait
+# for it before the first SMS). In case the cause is another one, dump again
+# until they are there, and describe the first bad dump in the log.
 # Count them here, not in the loop above: Android adds a summary of our warnings
 # a moment later, and the check after the stop must not take it for a new one.
 bad_dump=""
