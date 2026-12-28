@@ -109,8 +109,14 @@ for try in $(seq 1 10); do
   sleep 1
 done
 adb logcat -d > "$OUT/logcat.txt"
+# Who removed a notification: events.txt gives Android's reason. 5: the package
+# was installed or stopped, 8 and 9: our app, 10 and 11: a listener.
+adb logcat -d -b events > "$OUT/events.txt"
+adb shell dumpsys activity broadcasts > "$OUT/broadcasts.txt"
 if [ -n "$bad_dump" ]; then
   echo "::warning title=emulator::our warnings were missing from the notification dump: $seen seen before it, $ours in dump $try; the first dump: $bad_dump"
+  { grep -E "notification_cancel|am_kill|am_proc_died" "$OUT/events.txt"; grep "Force stopping" "$OUT/logcat.txt"; } |
+    grep -F "$PKG" | tail -9 | cut -c1-300 | sed 's/^/::warning title=who removed them::/'
 fi
 
 sms_pkgs=$(grep -oE "pkg=com\.(google\.android\.apps\.messaging|android\.messaging|android\.mms)" "$OUT/notifications.txt" | sort -u | tr '\n' ' ')
