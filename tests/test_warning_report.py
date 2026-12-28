@@ -48,7 +48,7 @@ def test_the_number_is_the_one_the_app_gives():
 def test_it_names_the_sms_that_lost_its_warning():
     log = read(LOST_THE_FIRST)
     state, delay, words = outcome(log, "russian", RUSSIAN)
-    assert state == "removed" and round(delay, 1) == 0.8 and "3.4 s later, reason 5" in words
+    assert state == "cleared" and round(delay, 1) == 0.8 and "3.4 s later, reason 5" in words
     assert outcome(log, "latin", LATIN)[0] == "there"
     assert outcome(log, "after-stop", "x") is None  # not sent yet
 
@@ -64,7 +64,7 @@ def test_a_changed_text_is_matched_by_time_and_said_so():
     # the SMS app shows another text than the one sent, so the number differs
     log = read(LOST_THE_FIRST)
     state, _, words = outcome(log, "russian", RUSSIAN + "!", {str(warning_id(LATIN))})
-    assert state == "removed" and "matched by time" in words
+    assert state == "cleared" and "matched by time" in words
     # another SMS's warning and Android's summary are not taken for it
     summary = line(13.7, "notification_enqueue", f"[1000,567,{US},2147483647,ranker_group,0,Notification(x),0]")
     late = read(LOST_THE_FIRST[:4] + LOST_THE_FIRST[5:] + [summary])

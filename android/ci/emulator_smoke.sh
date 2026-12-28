@@ -34,6 +34,7 @@ for i in $(seq 1 30); do
   adb shell dumpsys notification | sed -n '/Live notification listeners/,/Snoozed notification listeners/p' | grep -q "$PKG" && break
   sleep 1
 done
+bash android/ci/wait_installed.sh
 
 # The app logs which model it loaded. A real Android has its own regex engine
 # and memory limit, so only this run shows that the full model works on one.

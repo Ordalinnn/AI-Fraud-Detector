@@ -51,6 +51,9 @@ class NotificationWatcher : NotificationListenerService() {
         val store = Store(this)
         if (!store.isGroupEnabled(group)) return
         val n = sbn.notification
+        // Only when android/ci/warning_stress.sh switches it on: what the
+        // notification is made of, in numbers, never the text
+        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, shape(sbn))
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
         val texts = Messages.newTexts(sbn.packageName, candidateTexts(n.extras), cache)
@@ -83,6 +86,21 @@ class NotificationWatcher : NotificationListenerService() {
                 Log.i(TAG, "warning posted") // never the message itself
             }
         }
+    }
+
+    private fun shape(sbn: StatusBarNotification): String {
+        val n = sbn.notification
+        val e = n.extras
+        @Suppress("DEPRECATION")
+        val messages = e.getParcelableArray(Notification.EXTRA_MESSAGES)?.map {
+            val b = it as? Bundle
+            "${b?.getCharSequence("text")?.length} at ${b?.getLong("time")}"
+        }
+        val lines = e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it?.length }
+        return "got ${sbn.key.hashCode()} posted ${sbn.postTime} when ${n.`when`} flags ${n.flags}" +
+            " style ${e.getString(Notification.EXTRA_TEMPLATE)?.substringAfterLast('$')} messages $messages" +
+            " bigText ${e.getCharSequence(Notification.EXTRA_BIG_TEXT)?.length}" +
+            " text ${e.getCharSequence(Notification.EXTRA_TEXT)?.length} lines $lines"
     }
 
     /** Message texts carried by a notification. MessagingStyle (WhatsApp,

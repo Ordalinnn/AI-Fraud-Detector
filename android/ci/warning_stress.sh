@@ -5,8 +5,13 @@
 # warnings that emulator_smoke.sh lost were lost in its first 20 seconds, and
 # says what happened to each one. The full model gives every text 0.98 or more.
 # Then the first number sends its SMS once more: a new message needs a warning too.
+# Then an ordinary one: the notification comes again with all three messages, and
+# there must be no new warning.
+#   warning_stress.sh APK [no-wait]   no-wait: do not wait for Android to handle
+#                                     our installation, to see what that does
 set -u
 APK=${1:-AI-Fraud-Detector.apk}
+WAIT=${2:-wait}
 PKG=kz.aifrauddetector
 OUT=emulator-out
 mkdir -p "$OUT"
@@ -18,10 +23,15 @@ mark() { adb shell log -t FraudSmoke "'$1'"; }
 log() { timeout 20 adb logcat -d -v epoch -b events,main; }
 report() { python3 android/ci/warning_report.py "$@"; }
 listeners() { adb shell dumpsys notification | sed -n '/Live notification listeners/,/Snoozed notification listeners/p'; }
-# Our warnings on the screen; 2147483647 is Android's own summary of them
-ours() { adb shell dumpsys notification --noredact | grep -o "0|$PKG|[-0-9]*|" | sort -u | grep -vc "|2147483647|"; }
+
+# What the SMS app's notification is made of, in numbers and without the text
+shape() {
+  echo "The SMS app's notifications on the screen after $1:"
+  adb shell dumpsys notification --noredact | python3 android/ci/notification_shape.py "${SMS[0]}"
+}
 
 adb logcat -G 8M
+adb shell setprop log.tag.FraudWatcher DEBUG # the app logs the same for every notification it gets
 adb install -r "$APK" || exit 1
 mark installed
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
@@ -31,6 +41,7 @@ for i in $(seq 1 30); do
   listeners | grep -q "$PKG" && break
   sleep 1
 done
+[ "$WAIT" = no-wait ] || bash android/ci/wait_installed.sh
 
 names=()
 for i in "${!SMS[@]}"; do
@@ -42,26 +53,29 @@ for i in "${!SMS[@]}"; do
     log | report posted "$n=${SMS[$i]}" && break
     sleep 1
   done
+  [ $((i % texts)) -eq 0 ] && shape "SMS $n"
 done
-sleep 5 # a warning can also be removed after it was posted
+mark "an ordinary SMS"
+adb emu sms send 7005550201 "Привет! Урок математики перенесли на пятницу, не забудь тетрадь" > /dev/null
+sleep 10 # a warning can also be removed after it was posted
+shape "the ordinary SMS"
 
 log > "$OUT/stress.log"
 adb shell dumpsys notification --noredact > "$OUT/notifications.txt"
 adb shell dumpsys activity broadcasts history > "$OUT/broadcasts.txt"
 report install < "$OUT/stress.log" | sed 's/^/::notice title=stress::/'
-report table "${names[@]}" < "$OUT/stress.log" | tee "$OUT/stress.txt"
+echo "Notifications the app got (SMS 1 has ${#SMS[0]} characters):"
+awk '/FraudSmoke/ {show = /sent 01|sent 21|ordinary/} show && /FraudSmoke|FraudWatcher/' "$OUT/stress.log" | cut -c1-400
+[ "$WAIT" = no-wait ] && table=table-no-wait || table=table
+report $table "${names[@]}" < "$OUT/stress.log" | tee "$OUT/stress.txt"
 code=${PIPESTATUS[0]}
 level=notice
 [ "$code" -ne 0 ] && level=error
 echo "::$level title=stress::$(tail -1 "$OUT/stress.txt")"
 
-# Can Android's message "this package was installed" alone remove the warnings?
-# Send a copy of it (root may) while they are on the screen, and count again.
-before=$(ours)
-mark "copy of the installation message"
-adb shell su 0 am broadcast -a android.intent.action.PACKAGE_ADDED -d "package:$PKG"
-sleep 3
-after=$(ours)
-log > "$OUT/stress.log"
-echo "::notice title=stress::warnings on the screen before a copy of Android's installation message: $before, after it: $after"
+again=$(report after "an ordinary SMS" < "$OUT/stress.log")
+if [ "$again" != 0 ]; then
+  echo "::error title=stress::an ordinary SMS came, and the app posted $again new warnings"
+  code=1
+fi
 exit "$code"

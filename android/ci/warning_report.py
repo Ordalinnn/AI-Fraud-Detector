@@ -6,9 +6,13 @@ In it are Android's notification events, our app's lines and the scripts'
 marks ("FraudSmoke: sent latin"), all with the time of the same clock.
 
     warning_report.py install             when Android handled our installation
+    warning_report.py handled             exit code 0 once it has handled it
     warning_report.py sms    NAME=TEXT .. one line: each SMS and its warning
     warning_report.py table  NAME=TEXT .. the same as a table; exit code 1 if
                                           an SMS has no warning in the end
+    warning_report.py table-no-wait ..    the same, but Android may remove them
+                                          when it handles our installation
+    warning_report.py after  MARK         how many warnings came after a mark
     warning_report.py posted NAME=TEXT    exit code 0 once it was warned about
 
 Android 14 source, NotificationManagerService.mPackageIntentReceiver: when the
@@ -97,7 +101,7 @@ def outcome(log, name, text, others=()):
     for t, tag, msg in log:
         if tag == "notification_canceled" and t >= warned[-1] and msg.startswith(f"[0|{PKG}|{number}|"):
             reason = int(re.search(r",(\d+)", msg)[1])
-            return "removed", delay, (f"warning after {delay:.1f} s{note}, REMOVED {t - warned[-1]:.1f} s later, reason {reason}"
+            return "cleared" if reason == 5 else "removed", delay, (f"warning after {delay:.1f} s{note}, REMOVED {t - warned[-1]:.1f} s later, reason {reason}"
                                       f" ({REASONS.get(reason, 'see NotificationListenerService.REASON_*')})")
     return "there", delay, f"warning after {delay:.1f} s{note}, still there"
 
@@ -123,11 +127,15 @@ def install_line(log):
 def main(argv):
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
-    command, texts = argv[0], [a.split("=", 1) for a in argv[1:]]
-    log = read(sys.stdin)
+    command, log = argv[0], read(sys.stdin)
     if command == "install":
         print(install_line(log))
+    elif command == "handled":
+        return 0 if handled_installation(log) else 1
+    elif command == "after":
+        print(sum(n != ANDROIDS_SUMMARY for _, n in posts(log, PKG, mark(log, argv[1]) or 0)))
     else:
+        texts = [a.split("=", 1) for a in argv[1:]]
         numbers = {str(warning_id(text)) for _, text in texts}
         found = [(name, text, outcome(until_repeated(log, name, text, texts), name, text, numbers)) for name, text in texts]
         found = [f for f in found if f[2]]
@@ -144,7 +152,8 @@ def main(argv):
         there = sum(o[0] == "there" for _, _, o in found)
         print(f"{there} of {len(found)} SMS have their warning at the end, {len(delays)} got one"
               + (f"; after {delays[len(delays) // 2]:.1f} s in the middle, {delays[-1]:.1f} s at most" if delays else ""))
-        return 0 if found and there == len(found) else 1
+        fine = ("there", "cleared") if command == "table-no-wait" else ("there",)
+        return 0 if found and all(o[0] in fine for _, _, o in found) else 1
     return 0
 
 
