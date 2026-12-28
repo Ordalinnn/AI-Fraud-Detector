@@ -153,16 +153,20 @@ class MainActivity : Activity() {
             if (t.isNotBlank()) {
                 val r = Scorer.get(this).analyze(t)
                 val fraud = store.sensitivity.warns(r)
+                val (verdict, color) = when {
+                    fraud -> R.string.verdict_fraud to RED
+                    store.sensitivity.cautions(r) -> R.string.verdict_caution to AMBER
+                    else -> R.string.verdict_safe to GREEN
+                }
                 result.text = buildString {
-                    append(getString(R.string.manual_result, riskPercent(r.probability),
-                        getString(if (fraud) R.string.verdict_fraud else R.string.verdict_safe)))
+                    append(getString(R.string.manual_result, riskPercent(r.probability), getString(verdict)))
                     if (r.suspiciousWords.isNotEmpty()) append("\n").append(getString(R.string.words_label))
                         .append(" ").append(r.suspiciousWords.joinToString(", "))
                     if (r.codeNotification) append("\n\n").append(getString(R.string.note_code_notification))
                     if (r.codeOutsideLink) append("\n\n").append(getString(R.string.note_code_outside_link))
                     if (r.warningLanguage) append("\n\n").append(getString(R.string.note_warning_language))
                 }
-                result.setTextColor(if (fraud) RED else GREEN)
+                result.setTextColor(color)
                 wrong.visibility = View.VISIBLE
                 wrong.setOnClickListener {
                     reportMistake(t, fraud, r.probability, "app: manual check")
@@ -302,7 +306,8 @@ class MainActivity : Activity() {
         const val EXTRA_ALERT_ID = "alert_id"
         private const val DEMO_ID = 4242
         private const val WEB_APP_URL = "https://ai-fraud-detector-p6jkftqrssphfcsxxepipo.streamlit.app/"
-        private val GREEN = Color.rgb(22, 163, 74)
+        private val GREEN = Color.rgb(21, 128, 61) // the site's --safe
+        private val AMBER = Color.rgb(180, 83, 9) // the site's --caution
         private val RED = Color.rgb(220, 38, 38)
     }
 }

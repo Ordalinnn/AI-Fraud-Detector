@@ -25,6 +25,7 @@
     <string name="btn_check">Проверить</string>
     <string name="manual_result">Риск: %1$d%% — %2$s</string>
     <string name="verdict_fraud">похоже на мошенничество</string>
+    <string name="verdict_caution">осторожно, есть подозрительные признаки</string>
     <string name="verdict_safe">признаков мошенничества мало</string>
     <string name="words_label">Подозрительные слова:</string>
     <string name="note_code_notification">Похоже на настоящее сообщение с одноразовым кодом. Никому его не передавайте — настоящий банк никогда не спрашивает код по телефону или в чате. Если вы не запрашивали код, возможно, кто-то пытается войти в ваш аккаунт: не называйте код тем, кто позвонит, и сами позвоните в банк или службу, от которой он пришёл.</string>

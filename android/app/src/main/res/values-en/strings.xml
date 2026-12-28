@@ -23,6 +23,7 @@
     <string name="btn_check">Check</string>
     <string name="manual_result">Risk: %1$d%% — %2$s</string>
     <string name="verdict_fraud">looks like fraud</string>
+    <string name="verdict_caution">caution, there are suspicious signs</string>
     <string name="verdict_safe">few signs of fraud</string>
     <string name="words_label">Suspicious words:</string>
     <string name="note_code_notification">This looks like a genuine message with a one-time code. Never pass it on — a real bank never asks for a code by phone or in chat. If you didn\'t request it, someone may be trying to get into your account: don\'t tell the code to anyone who calls, and contact the bank or service it came from yourself.</string>

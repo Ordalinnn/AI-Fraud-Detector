@@ -23,6 +23,7 @@
     <string name="btn_check">Тексеру</string>
     <string name="manual_result">Тәуекел: %1$d%% — %2$s</string>
     <string name="verdict_fraud">алаяқтыққа ұқсайды</string>
+    <string name="verdict_caution">абайлаңыз, күдікті белгілер бар</string>
     <string name="verdict_safe">алаяқтық белгілері аз</string>
     <string name="words_label">Күдікті сөздер:</string>
     <string name="note_code_notification">Бұл бір реттік коды бар нағыз хабарламаға ұқсайды. Кодты ешкімге бермеңіз — нағыз банк оны телефон немесе чат арқылы ешқашан сұрамайды. Кодты өзіңіз сұратпаған болсаңыз, біреу аккаунтыңызға кіруге тырысып жатуы мүмкін: қоңырау шалғандарға кодты айтпаңыз, банкке немесе код келген қызметке өзіңіз хабарласыңыз.</string>
