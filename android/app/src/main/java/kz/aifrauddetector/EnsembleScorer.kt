@@ -182,15 +182,22 @@ class EnsembleScorer private constructor(file: ModelFile, private val rules: Fra
     }
 
     /** Final probability (a real one-time-code SMS capped below the 0.5
-     *  line, as on the site), the words that pushed it up, and the notes. */
+     *  line and one with an outside address raised to yellow, as on the
+     *  site), the words that pushed it up, and the notes. */
     override fun analyze(text: String, topWords: Int): MessageScorer.Result {
         val code = rules.isCodeNotification(text)
+        val outsideLink = !code && rules.isCodeWithOutsideLink(text)
         val p = scores(text).getValue("final")
         return MessageScorer.Result(
-            probability = if (code) minOf(p, FraudRules.CODE_NOTIFICATION_CAP) else p,
+            probability = when {
+                code -> minOf(p, FraudRules.CODE_NOTIFICATION_CAP)
+                outsideLink -> maxOf(p, FraudRules.CODE_OUTSIDE_LINK_FLOOR)
+                else -> p
+            },
             suspiciousWords = charScorer.suspiciousWords(rules.prepare(text), topWords),
             codeNotification = code,
-            warningLanguage = !code && rules.hasWarningLanguage(text),
+            warningLanguage = !code && !outsideLink && rules.hasWarningLanguage(text),
+            codeOutsideLink = outsideLink,
         )
     }
 

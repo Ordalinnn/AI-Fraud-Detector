@@ -23,7 +23,9 @@ class Store(context: Context) {
     data class Alert(val id: Int, val time: Long, val app: String, val text: String,
                      val probability: Double, val words: List<String>,
                      /** Reads like an anti-fraud warning: shown with a note. */
-                     val warningLanguage: Boolean = false)
+                     val warningLanguage: Boolean = false,
+                     /** A code SMS with an address outside the official list: the same. */
+                     val codeOutsideLink: Boolean = false)
 
     @Synchronized
     fun alerts(): List<Alert> {
@@ -32,7 +34,8 @@ class Store(context: Context) {
             val o = arr.getJSONObject(i)
             val w = o.optJSONArray("words") ?: JSONArray()
             Alert(o.getInt("id"), o.getLong("time"), o.getString("app"), o.getString("text"),
-                o.getDouble("p"), (0 until w.length()).map { w.getString(it) }, o.optBoolean("warning"))
+                o.getDouble("p"), (0 until w.length()).map { w.getString(it) }, o.optBoolean("warning"),
+                o.optBoolean("outside_link"))
         }
     }
 
@@ -43,7 +46,7 @@ class Store(context: Context) {
         for (x in list) {
             arr.put(JSONObject().put("id", x.id).put("time", x.time).put("app", x.app)
                 .put("text", x.text).put("p", x.probability).put("words", JSONArray(x.words))
-                .put("warning", x.warningLanguage))
+                .put("warning", x.warningLanguage).put("outside_link", x.codeOutsideLink))
         }
         prefs.edit().putString("alerts", arr.toString()).apply()
     }

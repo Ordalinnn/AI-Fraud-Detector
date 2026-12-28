@@ -27,6 +27,7 @@
     <string name="words_label">Suspicious words:</string>
     <string name="note_code_notification">This looks like a genuine message with a one-time code. Never pass it on — a real bank never asks for a code by phone or in chat. If you didn\'t request it, someone may be trying to get into your account: don\'t tell the code to anyone who calls, and contact the bank or service it came from yourself.</string>
     <string name="note_warning_language">Reads like an anti-fraud warning. Scammers open their messages the same way: if it asks for anything (money, a code, a link, an app, a call) it is a scam; if it asks for nothing, it may be an ordinary warning. If in doubt, call your bank or the police yourself.</string>
+    <string name="note_code_outside_link">This message with a code contains an address that is not on our list of banks and services. Fake messages often look like this. Don\'t open the address and don\'t enter the code there: if you requested the code yourself, enter it only where you requested it.</string>
     <string name="alerts_title">Recent warnings</string>
     <string name="alerts_empty">No warnings yet.</string>
     <string name="btn_clear">Clear list</string>

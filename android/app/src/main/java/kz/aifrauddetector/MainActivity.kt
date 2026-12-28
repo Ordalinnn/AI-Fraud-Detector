@@ -159,6 +159,7 @@ class MainActivity : Activity() {
                     if (r.suspiciousWords.isNotEmpty()) append("\n").append(getString(R.string.words_label))
                         .append(" ").append(r.suspiciousWords.joinToString(", "))
                     if (r.codeNotification) append("\n\n").append(getString(R.string.note_code_notification))
+                    if (r.codeOutsideLink) append("\n\n").append(getString(R.string.note_code_outside_link))
                     if (r.warningLanguage) append("\n\n").append(getString(R.string.note_warning_language))
                 }
                 result.setTextColor(if (fraud) RED else GREEN)
@@ -223,6 +224,7 @@ class MainActivity : Activity() {
             append(a.app).append(":\n«").append(a.text).append("»\n\n")
             if (a.words.isNotEmpty()) append(getString(R.string.words_label)).append(" ")
                 .append(a.words.joinToString(", ")).append("\n\n")
+            if (a.codeOutsideLink) append(getString(R.string.note_code_outside_link)).append("\n\n")
             if (a.warningLanguage) append(getString(R.string.note_warning_language)).append("\n\n")
             append(getString(R.string.alert_advice)).append("\n\n").append(getString(R.string.web_note))
         }
@@ -247,7 +249,8 @@ class MainActivity : Activity() {
         val text = getString(R.string.demo_text)
         val r = Scorer.get(this).analyze(text)
         val a = Store.Alert(id = DEMO_ID, time = System.currentTimeMillis(), app = "SMS (demo)", text = text,
-            probability = r.probability, words = r.suspiciousWords, warningLanguage = r.warningLanguage)
+            probability = r.probability, words = r.suspiciousWords, warningLanguage = r.warningLanguage,
+            codeOutsideLink = r.codeOutsideLink)
         store.addAlert(a)
         Alerts.show(this, a)
         render()

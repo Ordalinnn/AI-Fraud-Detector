@@ -10,7 +10,7 @@ import java.math.RoundingMode
  * or explain a result (a real one-time-code SMS, warning language).
  *
  * Line-by-line port of fraud_logic.extract_features / rule_boost /
- * is_code_notification / has_warning_language. Word lists, brands and
+ * is_code_notification / is_code_with_outside_link / has_warning_language. Word lists, brands and
  * domains come from assets/rules.json, written from fraud_logic.py by
  * scripts/build_android_model.py; the patterns are written out here. The same
  * file holds the extension's list of words never shown as suspicious.
@@ -199,10 +199,58 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
         if (text.isEmpty()) return false
         val t = prepare(text)
         val low = simpleLower(t) // Python's re.IGNORECASE compares simple lower case
-        return CODE_WORD.containsMatchIn(low) && CODE_DIGITS.containsMatchIn(t) &&
-            CODE_DO_NOT_SHARE.containsMatchIn(low) && !CODE_REQUEST.containsMatchIn(low) &&
+        return hasCodeSmsShape(t) && !CODE_REQUEST.containsMatchIn(low) &&
             !CODE_EXCEPTION.containsMatchIn(low) && codeMessageIsPlain(t) && codeAddressesAreOfficial(text, t)
     }
+
+    /** The cleaned text carries a code and says not to share it. */
+    private fun hasCodeSmsShape(t: String): Boolean {
+        val low = simpleLower(t)
+        return CODE_WORD.containsMatchIn(low) && CODE_DIGITS.containsMatchIn(t) && CODE_DO_NOT_SHARE.containsMatchIn(low)
+    }
+
+    /** A one-time-code message in which an address outside the official list
+     *  was really found (fraud_logic.is_code_with_outside_link). Not the
+     *  opposite of [isCodeNotification]: a phone number, a request or a person
+     *  does not count, a glued sentence is not an address, and the shop of a
+     *  purchase is not a link. */
+    fun isCodeWithOutsideLink(text: String): Boolean {
+        val normalized = prepare(text)
+        if (text.isEmpty() || !hasCodeSmsShape(normalized)) return false
+        val original = text.replace(CODE_AUTOFILL, " ")
+        val written = original.lowercase()
+        var shown = original.replace(CODE_ODD_DOT, ".").replace(CODE_GLUED_SENTENCE, ". ")
+        if (!CODE_ODD_DOT.containsMatchIn(text)) shown = withoutShop(shown, normalized.lowercase())
+        val cleaned = prepare(shown).lowercase()
+        if (codeShowsOutsideAddress(shown.lowercase(), cleaned)) return true
+        // an address that only cleaning shows is a disguised one ("kaspi.кz", "kaspi。kz")
+        if (CODE_DOMAIN.findAll(cleaned).map { it.groups[2]!!.value }.any { it !in written && CODE_ADDRESS.matches(it) }) return true
+        // (Latin-letter Russian is no address: cleaning turned it into Cyrillic)
+        return CODE_OTHER_DOMAIN.findAll(shown).map { it.groups[2]!!.value.lowercase() }
+            .any { it in cleaned && !isOfficialSmsDomain(it) }
+    }
+
+    /** The message without the address of the shop a purchase was made in
+     *  ([cleaned] is the cleaned text in lower case). One address at most, and
+     *  none that looks bad by itself ("kaspi-bank.xyz"). */
+    private fun withoutShop(text: String, cleaned: String): String {
+        if (!CODE_PURCHASE.containsMatchIn(cleaned) || CODE_NOT_PURCHASE.containsMatchIn(cleaned)) return text
+        for (pattern in listOf(CODE_SHOP_AFTER_SUM, CODE_SHOP_BEFORE_SUM)) {
+            for (m in pattern.findAll(text)) {
+                val group = m.groups[1]!!
+                val shop = group.value.lowercase()
+                if (isOfficialSmsDomain(shop)) continue
+                return if (hasDomainFlag(shop) || CODE_BANK_NAME.containsMatchIn(shop)) text
+                else text.substring(0, group.range.first) + " " + text.substring(group.range.last + 1)
+            }
+        }
+        return text
+    }
+
+    /** fraud_logic.domain_flags() finds something in this Latin-letter domain. */
+    private fun hasDomainFlag(d: String): Boolean =
+        brandImpersonation(d) != null || suspiciousDomainWords.any { it in d } || d.length > 20 ||
+            suspiciousZones.any { d.endsWith(it) } || countDigits(d) > 0
 
     private fun codeMessageIsPlain(text: String): Boolean {
         val t = text.lowercase().replace('ё', 'е')
@@ -233,18 +281,24 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
     private fun codeAddressesAreOfficial(text: String, cleaned: String): Boolean {
         val t = text.lowercase()
         val c = cleaned.lowercase()
-        if (t.any { it in "\u3002\uff0e\uff61" }) return false // browsers read these as "."
-        for (shown in listOf(t, c)) {
-            if (CODE_IP.containsMatchIn(shown)) return false
-            if (!CODE_HIDDEN_DOMAIN.findAll(shown).all { isOfficialSmsDomain(it.groups[2]!!.value) }) return false
-        }
-        for (url in extractUrls(t)) {
-            val host = CODE_URL_HOST.matchEntire(url.trimEnd { it in ".,;:!?)\"'\u00bb\u201d" }) ?: return false
-            if (!isOfficialSmsDomain(host.groupValues[1])) return false
-        }
-        if (!CODE_ADDRESS.findAll(t).all { isOfficialSmsDomain(it.value) }) return false
+        if (CODE_ODD_DOT.containsMatchIn(t) || codeShowsOutsideAddress(t, c)) return false
         val written = CODE_DOTTED_WORD.findAll(t).map { it.value.replace(CODE_NEXT_SENTENCE, "").trimEnd('-') }.toSet()
         return CODE_DOMAIN.findAll(c).all { it.groups[2]!!.value in written }
+    }
+
+    /** A link, an IP address or a name with a known ending ([t] is the message
+     *  as written, [cleaned] the cleaned text, both in lower case) that does
+     *  not lead to an official site. */
+    private fun codeShowsOutsideAddress(t: String, cleaned: String): Boolean {
+        for (shown in listOf(t, cleaned)) {
+            if (CODE_IP.containsMatchIn(shown)) return true
+            if (!CODE_HIDDEN_DOMAIN.findAll(shown).all { isOfficialSmsDomain(it.groups[2]!!.value) }) return true
+        }
+        for (url in extractUrls(t)) {
+            val host = CODE_URL_HOST.matchEntire(url.trimEnd { it in ".,;:!?)\"'\u00bb\u201d" }) ?: return true
+            if (!isOfficialSmsDomain(host.groupValues[1])) return true
+        }
+        return !CODE_ADDRESS.findAll(t).all { isOfficialSmsDomain(it.value) }
     }
 
     // ---------- warning language ----------
@@ -262,6 +316,8 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
         const val BOOST_CAP = 0.30
         /** fraud_logic.CODE_NOTIFICATION_CAP: a real code SMS never reaches the 0.5 line. */
         const val CODE_NOTIFICATION_CAP = 0.35
+        /** fraud_logic.CODE_OUTSIDE_LINK_FLOOR: a code SMS with an outside address gets at least this. */
+        const val CODE_OUTSIDE_LINK_FLOOR = 0.4
         private const val CODE_MAX_LENGTH = 200
 
         // Python's \s, \w and \d for text, spelled out (see the class comment)
@@ -336,6 +392,49 @@ class FraudRules private constructor(r: Map<String, Any?>, private val translit:
         )
         private val CODE_DOTTED_WORD = Regex("[$W\\-]+(?:\\.[$W\\-]+)+")
         private val CODE_NEXT_SENTENCE = Regex("\\.[а-яёәғқңөұүһі]+$") // no space after the full stop
+        private val CODE_ODD_DOT = Regex("[\u3002\uff0e\uff61]") // browsers read these as "."
+        // The line phones read to fill in the code: "@kolesa.kz #4821". Not a link.
+        private val CODE_AUTOFILL = Regex("(^|[ \\r\\n\\t])@[A-Za-z0-9.\\-]+ #[0-9]{4,8}(?![A-Za-z0-9])")
+        // A new sentence without a space before it: a capital, then lower case
+        // ("мин.Kaspi Bank", "kaspi.kz.Nikomu"). The endings named here start none.
+        private val CODE_GLUED_SENTENCE = Regex(
+            "\\.(?!(?:Ru|Kz|Com|Org|Xyz|Biz|Icu|Рф)(?![a-zа-яёәғқңөұүһі]))" +
+                "(?=[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ][a-zа-яёәғқңөұүһі]+(?![A-Za-z0-9А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі_\\-/:]|\\.[A-Za-z0-9А-Яа-я]))"
+        )
+        // An address whose ending is not on the list ("evil.academy"). It must not
+        // read as two sentences: a name of three characters or more with a letter in
+        // it, a lower-case ending, and no Latin word after it ("Gold.KOD", "1234.kaspi",
+        // "with anyone.valid for 5 min").
+        private val CODE_OTHER_DOMAIN = Regex(
+            "(^|[^A-Za-z0-9@.\\-])((?:[A-Za-z0-9\\-]+\\.)*(?=[0-9\\-]*[A-Za-z])[A-Za-z0-9\\-]{3,}\\.[a-z]{2,})" +
+                "(?!-*[A-Za-z0-9]| +[A-Za-z0-9])"
+        )
+        // A bank names the shop next to the sum ("Оплата 5400 KZT WILDBERRIES.RU",
+        // "chocofood.kz 4500 тг"): that address is no reason to worry. Only a bare
+        // one in a message about a purchase, which is not about getting the money
+        // (back) and sends the reader nowhere.
+        private val CODE_PURCHASE = Regex(
+            "оплат|покупк|плат[её]ж|сумм|списан|операци|төле|сома|сатып ал" +
+                "|oplat|pokupk|platezh|summ|spisan|operaci|tole|satyp al|payment|purchase|transaction"
+        )
+        private val CODE_NOT_PURCHASE = Regex(
+            "отмен|возврат|верн[уиеё]|получ(?!ател)|выплат|зачисл|начисл|компенсац|пособи|выигр" +
+                "|болдырма|қайтар|жәрдемақы|[^п] ал(?:у|ыңыз)|перейдите|зайдите|войдите|откройте|ссылк[еу]|өтіңіз|ашыңыз|кіріңіз" +
+                "|otmen|vozvrat|vern[ui]|poluch(?!atel)|vyplat|boldyrma|qaitar|cancel|refund|receive|click|visit"
+        )
+        private const val SP = "[ \\t\\r\\n\u00a0\u202f]"
+        private const val CUR = "(?:KZT|kzt|Kzt|ТЕНГЕ|тенге|теңге|ТГ|тг|Тг|TG|tg|tenge|₸|USD|EUR|RUB|РУБ|руб|[$]|€|₽)"
+        private const val SHOP = "(?![Ww]{3}\\.)((?:[A-Za-z0-9\\-]+\\.)+[A-Za-z]{2,})"
+        private val CODE_SHOP_AFTER_SUM = Regex(
+            "(?:[0-9]$SP?$CUR|$CUR$SP?[0-9][0-9 .,\u00a0\u202f]{0,15})(?:[.,]$SP*|$SP+)" +
+                "(?:(?:[вВvV]|at|to)$SP+(?:магазине$SP+)?)?$SHOP(?![.,:;!?)]*[^ \\t\\r\\n\u00a0\u202f.,:;!?)])"
+        )
+        private val CODE_SHOP_BEFORE_SUM = Regex( // not "Не вы? evil.biz 5000 тг"
+            "(?:^|[^? \\t\\r\\n\u00a0\u202f]$SP+)$SHOP(?=[.,:]?$SP+(?:(?:на|na)$SP+)?(?:(?:[Сс]умм[ау]|СУММА|[Ss]umm[au]|SUMMA):?$SP+)?" +
+                "(?:[0-9][0-9 .,\u00a0\u202f]{0,15}$CUR(?![A-Za-zА-Яа-яЁё])|$CUR$SP?[0-9]))"
+        )
+        // brandImpersonation() does not know "halyk-pay.com". halykmarket.kz is a real shop.
+        private val CODE_BANK_NAME = Regex("bank|jusan|homecredit|halyk(?!market\\.kz$)")
 
         private val WARN_MARKER = Regex(
             "мошенни|алаяқ|аферист|предупрежда|напомина|ескерт|бдительн|сақ[$S]+болыңыз|осторожн|scam|fraudster|warn"

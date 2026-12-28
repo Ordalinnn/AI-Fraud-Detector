@@ -138,6 +138,23 @@ class EnsembleScorerTest {
     }
 
     @Test
+    fun codeSmsWithAnOutsideAddressIsAtLeastYellow() {
+        // the model alone gives it 0.14
+        val low = scorer.analyze("Код: 4821. Никому не сообщайте код. вход.evil.biz")
+        assertTrue(low.codeOutsideLink && !low.codeNotification)
+        assertEquals(FraudRules.CODE_OUTSIDE_LINK_FLOOR, low.probability, 0.0)
+        assertFalse(Sensitivity.NORMAL.warns(low))
+        // a higher score stays (0.99)
+        val scam = scorer.analyze("Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com")
+        assertTrue(scam.codeOutsideLink)
+        assertTrue("p=${scam.probability}", scam.probability > 0.9)
+        // its note takes the place of the one about warning language
+        val both = scorer.analyze("Осторожно, мошенники! Код: 4821. Никому не сообщайте код. evil.biz")
+        assertTrue(both.codeOutsideLink && !both.warningLanguage)
+        assertFalse(scorer.analyze("Код: 4821. Никому не сообщайте код. kaspi.kz").codeOutsideLink)
+    }
+
+    @Test
     fun suspiciousWordsAreCleanWords() {
         val r = scorer.analyze("Срочно! Ваша карта заблокирована, назовите код из SMS.")
         assertTrue(r.suspiciousWords.isNotEmpty())

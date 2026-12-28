@@ -65,6 +65,15 @@ test("every language has the loanCount/voteLinkCount reasonLabels for the WhatsA
   }
 });
 
+test("the note about an outside address in a code SMS is the site's, word for word", () => {
+  const site = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "translations.py"), "utf8");
+  const notes = [...site.matchAll(/"code_outside_link_note": "(.*)",/g)].map((m) => m[1]);
+  assert.equal(notes.length, 3);
+  // a reason in a list has no full stop at the end
+  const shown = Object.values(TRANSLATIONS).map((t) => t.reasonLabels.codeOutsideLink + ".");
+  assert.deepEqual(shown.sort(), notes.sort());
+});
+
 test("every language has the three advice texts and none calls a message safe", () => {
   for (const lang of Object.keys(TRANSLATIONS)) {
     for (const key of ["adviceBad", "adviceMid", "adviceGood"]) {

@@ -158,7 +158,9 @@ def rules_golden() -> dict:
         "texts": len(texts),  # of ensemble_golden.json, the indexes below point into it
         "code": [i for i, t in enumerate(texts) if fl.is_code_notification(t)],
         "warning": [i for i, t in enumerate(texts) if fl.has_warning_language(t)],
-        "extra": [[t, fl.is_code_notification(t), fl.has_warning_language(t)] for t in extra],
+        "outside_link": [i for i, t in enumerate(texts) if fl.is_code_with_outside_link(t)],
+        "extra": [[t, fl.is_code_notification(t), fl.has_warning_language(t), fl.is_code_with_outside_link(t)]
+                  for t in extra],
     }
 
 

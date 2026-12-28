@@ -547,9 +547,26 @@ const CODE_HIDDEN_DOMAIN = /(^|[^a-z0-9@\-])\.((?:[a-z0-9\-]+\.)+[a-z]{2,})(?!-*
 const CODE_IP = /(^|[^a-zв0-9.]|[^0-9]\.)(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![a-z0-9]|\.[0-9])/u;
 const CODE_DOTTED_WORD = new RegExp("[" + PY_WORD + "\\-]+(?:\\.[" + PY_WORD + "\\-]+)+", "gu");
 const CODE_NEXT_SENTENCE = /\.[а-яёәғқңөұүһі]+$/u;  // no space after the full stop
+const CODE_ODD_DOT = /[\u3002\uff0e\uff61]/u;  // browsers read these as "."
 
 function isOfficialSmsDomain(d) {
   return OFFICIAL_SMS_DOMAINS.some((b) => d === b || d.endsWith("." + b));
+}
+
+// A link, an IP address or a name with a known ending (`t` is the message as
+// written, `cleaned` the cleaned text, both in lower case) that does not lead
+// to an official site.
+function codeShowsOutsideAddress(t, cleaned) {
+  for (const shown of [t, cleaned]) {
+    if (CODE_IP.test(shown)) return true;
+    for (const m of shown.matchAll(CODE_HIDDEN_DOMAIN)) if (!isOfficialSmsDomain(m[2])) return true;
+  }
+  for (const url of extractUrls(t)) {
+    const host = CODE_URL_HOST.exec(url.replace(/[.,;:!?)"'\u00bb\u201d]+$/, ""));
+    if (!host || !isOfficialSmsDomain(host[1])) return true;
+  }
+  for (const m of t.matchAll(CODE_ADDRESS)) if (!isOfficialSmsDomain(m[0])) return true;
+  return false;
 }
 
 // `text` is the ORIGINAL message: every link and address in it leads to an
@@ -558,16 +575,7 @@ function isOfficialSmsDomain(d) {
 function codeAddressesAreOfficial(text, cleaned) {
   const t = text.toLowerCase();
   cleaned = cleaned.toLowerCase();
-  if (/[\u3002\uff0e\uff61]/u.test(t)) return false;  // browsers read these as "."
-  for (const shown of [t, cleaned]) {
-    if (CODE_IP.test(shown)) return false;
-    for (const m of shown.matchAll(CODE_HIDDEN_DOMAIN)) if (!isOfficialSmsDomain(m[2])) return false;
-  }
-  for (const url of extractUrls(t)) {
-    const host = CODE_URL_HOST.exec(url.replace(/[.,;:!?)"'\u00bb\u201d]+$/, ""));
-    if (!host || !isOfficialSmsDomain(host[1])) return false;
-  }
-  for (const m of t.matchAll(CODE_ADDRESS)) if (!isOfficialSmsDomain(m[0])) return false;
+  if (CODE_ODD_DOT.test(t) || codeShowsOutsideAddress(t, cleaned)) return false;
   const written = new Set();
   for (const m of t.matchAll(CODE_DOTTED_WORD)) written.add(m[0].replace(CODE_NEXT_SENTENCE, "").replace(/-+$/, ""));
   for (const m of cleaned.matchAll(CODE_DOMAIN)) if (!written.has(m[2])) return false;
@@ -593,12 +601,96 @@ function codeMessageIsPlain(text) {
   return true;
 }
 
+// The cleaned text carries a code and says not to share it.
+function hasCodeSmsShape(t) {
+  return CODE_WORD.test(t) && CODE_DIGITS.test(t) && CODE_DO_NOT_SHARE.test(t);
+}
+
 function isCodeNotification(text) {
   const original = String(text == null ? "" : text);
   const t = detransliterate(normalizeForRules(original));
-  return CODE_WORD.test(t) && CODE_DIGITS.test(t) && CODE_DO_NOT_SHARE.test(t)
+  return hasCodeSmsShape(t)
     && !CODE_REQUEST.test(t) && !CODE_EXCEPTION.test(t) && codeMessageIsPlain(t)
     && codeAddressesAreOfficial(original, t);
+}
+
+// A code SMS with an address outside the official list gets at least this:
+// yellow, never red by itself, because genuine services outside the list send
+// codes with an address too.
+const CODE_OUTSIDE_LINK_FLOOR = 0.4;
+// The line phones read to fill in the code: "@kolesa.kz #4821". Not a link.
+const CODE_AUTOFILL = /(^|[ \r\n\t])@[A-Za-z0-9.\-]+ #[0-9]{4,8}(?![A-Za-z0-9])/gu;
+// A new sentence without a space before it: a capital, then lower case
+// ("мин.Kaspi Bank", "kaspi.kz.Nikomu"). The endings named here start none.
+const CODE_GLUED_SENTENCE = /\.(?!(?:Ru|Kz|Com|Org|Xyz|Biz|Icu|Рф)(?![a-zа-яёәғқңөұүһі]))(?=[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ][a-zа-яёәғқңөұүһі]+(?![A-Za-z0-9А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі_\-\/:]|\.[A-Za-z0-9А-Яа-я]))/gu;
+// An address whose ending is not on the list ("evil.academy"). It must not
+// read as two sentences: a name of three characters or more with a letter in
+// it, a lower-case ending, and no Latin word after it ("Gold.KOD", "1234.kaspi",
+// "with anyone.valid for 5 min").
+const CODE_OTHER_DOMAIN = /(^|[^A-Za-z0-9@.\-])((?:[A-Za-z0-9\-]+\.)*(?=[0-9\-]*[A-Za-z])[A-Za-z0-9\-]{3,}\.[a-z]{2,})(?!-*[A-Za-z0-9]| +[A-Za-z0-9])/gu;
+const CODE_ADDRESS_ONLY = new RegExp("^" + CODE_ADDRESS.source + "$", "u");
+// A bank names the shop next to the sum ("Оплата 5400 KZT WILDBERRIES.RU",
+// "chocofood.kz 4500 тг"): that address is no reason to worry. Only a bare one
+// in a message about a purchase, which is not about getting the money (back)
+// and sends the reader nowhere.
+const CODE_PURCHASE = /оплат|покупк|плат[её]ж|сумм|списан|операци|төле|сома|сатып ал|oplat|pokupk|platezh|summ|spisan|operaci|tole|satyp al|payment|purchase|transaction/u;
+const CODE_NOT_PURCHASE = /отмен|возврат|верн[уиеё]|получ(?!ател)|выплат|зачисл|начисл|компенсац|пособи|выигр|болдырма|қайтар|жәрдемақы|[^п] ал(?:у|ыңыз)|перейдите|зайдите|войдите|откройте|ссылк[еу]|өтіңіз|ашыңыз|кіріңіз|otmen|vozvrat|vern[ui]|poluch(?!atel)|vyplat|boldyrma|qaitar|cancel|refund|receive|click|visit/u;
+const SP = "[ \\t\\r\\n\\u00a0\\u202f]";
+const CUR = "(?:KZT|kzt|Kzt|ТЕНГЕ|тенге|теңге|ТГ|тг|Тг|TG|tg|tenge|₸|USD|EUR|RUB|РУБ|руб|\\$|€|₽)";
+const SHOP = "(?![Ww]{3}\\.)((?:[A-Za-z0-9\\-]+\\.)+[A-Za-z]{2,})";
+const CODE_SHOP_AFTER_SUM = new RegExp(
+  `(?:[0-9]${SP}?${CUR}|${CUR}${SP}?[0-9][0-9 .,\\u00a0\\u202f]{0,15})(?:[.,]${SP}*|${SP}+)`
+  + `(?:(?:[вВvV]|at|to)${SP}+(?:магазине${SP}+)?)?${SHOP}(?![.,:;!?)]*[^ \\t\\r\\n\\u00a0\\u202f.,:;!?)])`, "gu"
+);
+const CODE_SHOP_BEFORE_SUM = new RegExp(  // not "Не вы? evil.biz 5000 тг"
+  `(?:^|[^? \\t\\r\\n\\u00a0\\u202f]${SP}+)${SHOP}(?=[.,:]?${SP}+(?:(?:на|na)${SP}+)?(?:(?:[Сс]умм[ау]|СУММА|[Ss]umm[au]|SUMMA):?${SP}+)?`
+  + `(?:[0-9][0-9 .,\\u00a0\\u202f]{0,15}${CUR}(?![A-Za-zА-Яа-яЁё])|${CUR}${SP}?[0-9]))`, "gu"
+);
+// brandImpersonation() does not know "halyk-pay.com". halykmarket.kz is a real shop.
+const CODE_BANK_NAME = /bank|jusan|homecredit|halyk(?!market\.kz$)/u;
+
+// The message without the address of the shop a purchase was made in
+// (`cleaned` is the cleaned text in lower case). One address at most, and none
+// that looks bad by itself ("kaspi-bank.xyz").
+function withoutShop(text, cleaned) {
+  if (!CODE_PURCHASE.test(cleaned) || CODE_NOT_PURCHASE.test(cleaned)) return text;
+  for (const pattern of [CODE_SHOP_AFTER_SUM, CODE_SHOP_BEFORE_SUM]) {
+    for (const m of text.matchAll(pattern)) {
+      const shop = m[1].toLowerCase();
+      if (isOfficialSmsDomain(shop)) continue;
+      const end = m.index + m[0].length;  // the match ends with the address
+      return domainFlags(shop).length || CODE_BANK_NAME.test(shop) ? text
+        : text.slice(0, end - shop.length) + " " + text.slice(end);
+    }
+  }
+  return text;
+}
+
+// Mirrors fraud_logic.is_code_with_outside_link(): a one-time-code message in
+// which an address outside the official list was really found. Not the opposite
+// of isCodeNotification(): a phone number, a request or a person does not
+// count, a glued sentence is not an address, and the shop of a purchase is not
+// a link.
+function isCodeWithOutsideLink(text) {
+  const original = String(text == null ? "" : text);
+  const normalized = detransliterate(normalizeForRules(original));
+  if (!hasCodeSmsShape(normalized)) return false;
+  let shown = original.replace(CODE_AUTOFILL, " ");
+  const written = shown.toLowerCase();
+  shown = shown.replace(new RegExp(CODE_ODD_DOT, "gu"), ".").replace(CODE_GLUED_SENTENCE, ". ");
+  if (!CODE_ODD_DOT.test(original)) shown = withoutShop(shown, normalized.toLowerCase());
+  const cleaned = detransliterate(normalizeForRules(shown)).toLowerCase();
+  if (codeShowsOutsideAddress(shown.toLowerCase(), cleaned)) return true;
+  // an address that only cleaning shows is a disguised one ("kaspi.кz", "kaspi。kz")
+  for (const m of cleaned.matchAll(CODE_DOMAIN)) {
+    if (!written.includes(m[2]) && CODE_ADDRESS_ONLY.test(m[2])) return true;
+  }
+  for (const m of shown.matchAll(CODE_OTHER_DOMAIN)) {
+    const d = m[2].toLowerCase();
+    // (Latin-letter Russian is no address: cleaning turned it into Cyrillic)
+    if (cleaned.includes(d) && !isOfficialSmsDomain(d)) return true;
+  }
+  return false;
 }
 
 // Mirrors fraud_logic.has_warning_language(): the message names fraud and
@@ -712,14 +804,18 @@ function analyzeText(text, scorer) {
   }
   // A real one-time-code notification is not a scam: cap it below the verdict
   // line. Only ever lowers the score, so nothing flagged before goes quiet.
+  // One with an address outside the official list is raised to yellow instead.
   const codeNotification = isCodeNotification(text);
+  const codeOutsideLink = !codeNotification && isCodeWithOutsideLink(text);
   if (codeNotification) prob = Math.min(prob, CODE_NOTIFICATION_CAP);
+  else if (codeOutsideLink) prob = Math.max(prob, CODE_OUTSIDE_LINK_FLOOR);
   const style = riskStyle(prob);
   const reasons = explain(f, text);
   // Disguised text ("к0д", Latin look-alikes, invisible characters) is a
   // warning sign of its own - shown first; not a model input.
   const warningLanguage = hasWarningLanguage(text);
-  if (warningLanguage && !codeNotification) reasons.unshift("warningLanguage");
+  if (codeOutsideLink) reasons.unshift("codeOutsideLink");
+  else if (warningLanguage && !codeNotification) reasons.unshift("warningLanguage");
   if (isDisguisedText(text)) reasons.unshift("disguised");
   const domainInfo = f.domains.map((d) => ({ domain: d, flags: domainFlags(d) }));
   return {
@@ -734,6 +830,7 @@ function analyzeText(text, scorer) {
     scores,
     engine,
     codeNotification,
+    codeOutsideLink,
     warningLanguage
   };
 }
@@ -752,6 +849,6 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     analyzeText, extractFeatures, lrScore, heuristicBaseScore, ruleBoost, riskPercent, manyCapitals, pySplit, countDigits, pyRound2,
     brandImpersonation, domainFlags, getDomain, levenshtein, riskStyle, adviceKeyFor,
-    extractUrls, extractBareDomains, LR_FEATURE_ORDER, isCodeNotification, hasWarningLanguage
+    extractUrls, extractBareDomains, LR_FEATURE_ORDER, isCodeNotification, isCodeWithOutsideLink, hasWarningLanguage
   };
 }

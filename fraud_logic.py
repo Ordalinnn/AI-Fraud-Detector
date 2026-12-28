@@ -780,10 +780,26 @@ _CODE_IP = re.compile(  # four numbers up to 255: not a date, an amount or "v1.2
 )
 _CODE_DOTTED_WORD = re.compile(r"[\w\-]+(?:\.[\w\-]+)+")
 _CODE_NEXT_SENTENCE = re.compile(r"\.[а-яёәғқңөұүһі]+$")  # no space after the full stop
+_CODE_ODD_DOT = re.compile("[\u3002\uff0e\uff61]")  # browsers read these as "."
 
 
 def _is_official_sms_domain(d):
     return any(d == b or d.endswith("." + b) for b in OFFICIAL_SMS_DOMAINS)
+
+
+def _code_shows_outside_address(t, cleaned):
+    """A link, an IP address or a name with a known ending (`t` is the message
+    as written, `cleaned` the cleaned text, both in lower case) that does not
+    lead to an official site."""
+    for shown in (t, cleaned):
+        if _CODE_IP.search(shown) or not all(
+                _is_official_sms_domain(m.group(2)) for m in _CODE_HIDDEN_DOMAIN.finditer(shown)):
+            return True
+    for url in extract_urls(t):
+        host = _CODE_URL_HOST.fullmatch(url.rstrip(".,;:!?)\"'\u00bb\u201d"))
+        if not host or not _is_official_sms_domain(host.group(1)):
+            return True
+    return not all(_is_official_sms_domain(m.group()) for m in _CODE_ADDRESS.finditer(t))
 
 
 def _code_addresses_are_official(text, cleaned):
@@ -791,17 +807,7 @@ def _code_addresses_are_official(text, cleaned):
     official site, and every address the cleaned text shows was really written
     that way."""
     t, cleaned = text.lower(), cleaned.lower()
-    if any(dot in t for dot in "\u3002\uff0e\uff61"):  # browsers read these as "."
-        return False
-    for shown in (t, cleaned):
-        if _CODE_IP.search(shown) or not all(
-                _is_official_sms_domain(m.group(2)) for m in _CODE_HIDDEN_DOMAIN.finditer(shown)):
-            return False
-    for url in extract_urls(t):
-        host = _CODE_URL_HOST.fullmatch(url.rstrip(".,;:!?)\"'\u00bb\u201d"))
-        if not host or not _is_official_sms_domain(host.group(1)):
-            return False
-    if not all(_is_official_sms_domain(m.group()) for m in _CODE_ADDRESS.finditer(t)):
+    if _CODE_ODD_DOT.search(t) or _code_shows_outside_address(t, cleaned):
         return False
     written = {_CODE_NEXT_SENTENCE.sub("", m.group()).rstrip("-") for m in _CODE_DOTTED_WORD.finditer(t)}
     return all(m.group(2) in written for m in _CODE_DOMAIN.finditer(cleaned))
@@ -831,6 +837,15 @@ def _code_message_is_plain(text):
 CODE_NOTIFICATION_CAP = 0.35
 
 
+def _has_code_sms_shape(normalized):
+    """The cleaned text carries a code and says not to share it."""
+    return bool(
+        _CODE_WORD.search(normalized)
+        and _CODE_DIGITS.search(normalized)
+        and _CODE_DO_NOT_SHARE.search(normalized)
+    )
+
+
 def is_code_notification(text):
     """True for a bank-style one-time-code notification: it carries a code and
     warns the user not to share it, without asking for the code or naming who
@@ -841,14 +856,101 @@ def is_code_notification(text):
         return False
     normalized = prepare_text(text)  # cleaned, and Latin-letter Russian/Kazakh back in Cyrillic
     return bool(
-        _CODE_WORD.search(normalized)
-        and _CODE_DIGITS.search(normalized)
-        and _CODE_DO_NOT_SHARE.search(normalized)
+        _has_code_sms_shape(normalized)
         and not _CODE_REQUEST.search(normalized)
         and not _CODE_EXCEPTION.search(normalized)
         and _code_message_is_plain(normalized)
         and _code_addresses_are_official(text, normalized)
     )
+
+
+# The models score a code SMS with a strange address low ("Код: 4821. Никому
+# не сообщайте код. вход.evil.biz" got 14 %), so its risk is raised to at least
+# this: yellow at the default threshold, never red by itself, because genuine
+# services outside the official list send codes with an address too.
+CODE_OUTSIDE_LINK_FLOOR = 0.4
+# The line phones read to fill in the code: "@kolesa.kz #4821". Not a link.
+_CODE_AUTOFILL = re.compile(r"(^|[ \r\n\t])@[A-Za-z0-9.\-]+ #[0-9]{4,8}(?![A-Za-z0-9])")
+# A new sentence without a space before it: a capital, then lower case
+# ("мин.Kaspi Bank", "kaspi.kz.Nikomu"). The endings named here start none.
+_CODE_GLUED_SENTENCE = re.compile(
+    r"\.(?!(?:Ru|Kz|Com|Org|Xyz|Biz|Icu|Рф)(?![a-zа-яёәғқңөұүһі]))"
+    r"(?=[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ][a-zа-яёәғқңөұүһі]+(?![A-Za-z0-9А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі_\-/:]|\.[A-Za-z0-9А-Яа-я]))"
+)
+# An address whose ending is not on the list ("evil.academy"). It must not read
+# as two sentences: a name of three characters or more with a letter in it, a
+# lower-case ending, and no Latin word after it ("Gold.KOD", "1234.kaspi",
+# "with anyone.valid for 5 min").
+_CODE_OTHER_DOMAIN = re.compile(
+    r"(^|[^A-Za-z0-9@.\-])((?:[A-Za-z0-9\-]+\.)*(?=[0-9\-]*[A-Za-z])[A-Za-z0-9\-]{3,}\.[a-z]{2,})"
+    r"(?!-*[A-Za-z0-9]| +[A-Za-z0-9])"
+)
+# A bank names the shop next to the sum ("Оплата 5400 KZT WILDBERRIES.RU",
+# "chocofood.kz 4500 тг"): that address is no reason to worry. Only a bare one
+# in a message about a purchase, which is not about getting the money (back)
+# and sends the reader nowhere.
+_CODE_PURCHASE = re.compile(
+    r"оплат|покупк|плат[её]ж|сумм|списан|операци|төле|сома|сатып ал"
+    r"|oplat|pokupk|platezh|summ|spisan|operaci|tole|satyp al|payment|purchase|transaction"
+)
+_CODE_NOT_PURCHASE = re.compile(
+    r"отмен|возврат|верн[уиеё]|получ(?!ател)|выплат|зачисл|начисл|компенсац|пособи|выигр"
+    r"|болдырма|қайтар|жәрдемақы|[^п] ал(?:у|ыңыз)|перейдите|зайдите|войдите|откройте|ссылк[еу]|өтіңіз|ашыңыз|кіріңіз"
+    r"|otmen|vozvrat|vern[ui]|poluch(?!atel)|vyplat|boldyrma|qaitar|cancel|refund|receive|click|visit"
+)
+_SP = "[ \\t\\r\\n\u00a0\u202f]"
+_CUR = r"(?:KZT|kzt|Kzt|ТЕНГЕ|тенге|теңге|ТГ|тг|Тг|TG|tg|tenge|₸|USD|EUR|RUB|РУБ|руб|\$|€|₽)"
+_SHOP = r"(?![Ww]{3}\.)((?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,})"
+_CODE_SHOP_AFTER_SUM = re.compile(
+    rf"(?:[0-9]{_SP}?{_CUR}|{_CUR}{_SP}?[0-9][0-9 .,\u00a0\u202f]{{0,15}})(?:[.,]{_SP}*|{_SP}+)"
+    rf"(?:(?:[вВvV]|at|to){_SP}+(?:магазине{_SP}+)?)?{_SHOP}(?![.,:;!?)]*[^ \t\r\n\u00a0\u202f.,:;!?)])"
+)
+_CODE_SHOP_BEFORE_SUM = re.compile(  # not "Не вы? evil.biz 5000 тг"
+    rf"(?:^|[^? \t\r\n\u00a0\u202f]{_SP}+){_SHOP}(?=[.,:]?{_SP}+(?:(?:на|na){_SP}+)?(?:(?:[Сс]умм[ау]|СУММА|[Ss]umm[au]|SUMMA):?{_SP}+)?"
+    rf"(?:[0-9][0-9 .,\u00a0\u202f]{{0,15}}{_CUR}(?![A-Za-zА-Яа-яЁё])|{_CUR}{_SP}?[0-9]))"
+)
+# brand_impersonation() does not know "halyk-pay.com". halykmarket.kz is a real shop.
+_CODE_BANK_NAME = re.compile(r"bank|jusan|homecredit|halyk(?!market\.kz$)")
+
+
+def _without_shop(text, cleaned):
+    """The message without the address of the shop a purchase was made in
+    (`cleaned` is the cleaned text in lower case). One address at most, and
+    none that looks bad by itself ("kaspi-bank.xyz")."""
+    if not _CODE_PURCHASE.search(cleaned) or _CODE_NOT_PURCHASE.search(cleaned):
+        return text
+    for pattern in (_CODE_SHOP_AFTER_SUM, _CODE_SHOP_BEFORE_SUM):
+        for m in pattern.finditer(text):
+            shop = m.group(1).lower()
+            if not _is_official_sms_domain(shop):
+                bad = domain_flags(shop) or _CODE_BANK_NAME.search(shop)
+                return text if bad else text[:m.start(1)] + " " + text[m.end(1):]
+    return text
+
+
+def is_code_with_outside_link(text):
+    """True for a one-time-code message ("your code ..., do not share it") in
+    which an address outside the official list was really found. Not the
+    opposite of is_code_notification(): a phone number, a request or a person
+    does not count, a glued sentence is not an address, and the shop of a
+    purchase is not a link."""
+    normalized = prepare_text(text) if text else ""
+    if not _has_code_sms_shape(normalized):
+        return False
+    shown = _CODE_AUTOFILL.sub(" ", text)
+    written = shown.lower()
+    shown = _CODE_GLUED_SENTENCE.sub(". ", _CODE_ODD_DOT.sub(".", shown))
+    if not _CODE_ODD_DOT.search(text):
+        shown = _without_shop(shown, normalized.lower())
+    cleaned = prepare_text(shown).lower()
+    if _code_shows_outside_address(shown.lower(), cleaned):
+        return True
+    # an address that only cleaning shows is a disguised one ("kaspi.кz", "kaspi。kz")
+    if any(m.group(2) not in written and _CODE_ADDRESS.fullmatch(m.group(2)) for m in _CODE_DOMAIN.finditer(cleaned)):
+        return True
+    others = (m.group(2).lower() for m in _CODE_OTHER_DOMAIN.finditer(shown))
+    # (Latin-letter Russian is no address: cleaning turned it into Cyrillic)
+    return any(d in cleaned and not _is_official_sms_domain(d) for d in others)
 
 
 # =========================

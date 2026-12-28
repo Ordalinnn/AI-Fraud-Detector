@@ -162,6 +162,104 @@ def test_code_sms_with_an_amount_a_date_or_a_glued_sentence_stays_genuine():
         assert fraud_logic.is_code_notification(f"Kod: 4821. Nikomu ne soobshchayte kod. {d}"), d
 
 
+# The same two lists as in browser-extension/tests/detector.test.js and
+# android/app/src/test/java/kz/aifrauddetector/RulesTest.kt.
+CODE_WITH_OUTSIDE_LINK = [
+    "Код: 4821. Никому не сообщайте код. вход.evil.biz",
+    "Код: 4821. Никому не сообщайте код. evil.biz",
+    "Код: 4821. Никому не сообщайте код. http://evil.biz/a",
+    "Код: 4821. Никому не сообщайте код. 1.2.3.4/a",
+    "Код: 4821. Никому не сообщайте код. kaspi。kz",  # a browser reads 。 as a dot
+    "Код: 4821. Никому не сообщайте код. kаspi.kz",  # Cyrillic а
+    "Код: 4821. Никому не сообщайте код. kaspi.кz",  # Cyrillic к
+    "Код: 4821. Никому не сообщайте код. evil.academy",
+    "Код: 4821. Никому не сообщайте код. kaspi.kz@evil.biz",
+    "Код: 4821. Никому не сообщайте код. Kaspi-Login.Com",
+    "Код: 4821. Никому не сообщайте код. kolesa.kz",  # genuine, but not on our list: yellow, not red
+    "Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com",
+    "Код: 4821. Никому не сообщайте код. evil.biz +7 701 222 33 44",  # a phone number does not hide the address
+    "Растау коды: 4821. Кодты ешкімге айтпаңыз. evil.biz",
+    "Kod: 4821. Nikomu ne soobshchayte kod. evil.biz",
+    "Your verification code is 4821. Do not share it with anyone. evil.biz",
+    "Код 4821. Никому не сообщайте. Отмена платежа 50 000 тг: halyk-otmena.com",
+    "Списание 45 000 KZT. Код 4821, никому не сообщайте. Отменить: KASPI-BANK.XYZ",
+    "Оплата 45 000 KZT. Код 4821, никому не сообщайте. Если это не вы: halyk-help.site",
+    "Оплата 45 000 KZT kaspi-bank.xyz. Код 4821, никому не сообщайте",  # next to the sum, but a look-alike
+    "Kaspi: код 4821 никому не говорите, вход с нового устройства. Это не вы? kaspi-help.top",
+    "Код: 4821. Никому не сообщайте код. HTTP://EVIL.BIZ/PAY 5000 тг",
+    "Код 4821. Никому не сообщайте код. Подтвердите получение 90 000 тг на egov-vyplata.site",
+    "Оплата 5000 KZT WILDBERRIES.RU. Код 4821, никому не сообщайте. Не вы? evil.biz",  # only the shop is skipped
+]
+CODE_WITHOUT_OUTSIDE_LINK = [
+    "Код: 4821. Никому не сообщайте код.",
+    "Код: 4821. Никому не сообщайте код. kaspi.kz",
+    "Код: 4821. Никому не сообщайте код. www.kaspi.kz",
+    "Код: 4821. Никому не сообщайте код. my.kaspi.kz",
+    "Код: 4821. Никому не сообщайте код. Подробнее: v.whatsapp.com/123456",
+    "Код: 4821. Никому не сообщайте код. +7 701 222 33 44",
+    "Код: 4821. Никому не сообщайте код, кроме сотрудника банка, который вам позвонит",
+    "Код: 4821. Никому не сообщайте код. 25.12.2026.Kaspi",
+    "Код: 4821. Никому не сообщайте код. Карта *1234.Kaspi",
+    "Код: 4821. Никому не сообщайте код. Срок 5 мин.Kaspi Bank",
+    "Код: 4821. Никому не сообщайте код. Сумма 1.500 тг",
+    "Код: 4821. Никому не сообщайте код. 27.12.2026 18:02",
+    "Код: 4821. Никому не сообщайте код. Kaspi Gold.Kod deistvuet 5 minut",
+    "Код: 4821. Никому не сообщайте код. KASPI GOLD.KOD DEISTVUET 5 MINUT",
+    "Код: 4821. Никому не сообщайте код.Онлайн заявка: kaspi.kz.Nikomu ne govorite",
+    "Код: 4821. Никому не сообщайте код. https://kaspi.kz.Спасибо",
+    "Код: 4821. Никому не сообщайте код. @kolesa.kz #4821",  # the line phones read to fill in the code
+    "Your verification code is 4821. Do not share it with anyone.valid for 5 min",
+    "Подтвердите вход: evil.biz. Никому не сообщайте код",  # no code
+    "Никому не сообщайте пароль. evil.biz",  # no code
+    "Ваш код 4821: evil.biz",  # does not say not to share it
+    "Kod: 482113. Oplata 5400.00 KZT WILDBERRIES.RU. Nikomu ne soobshchayte kod",  # the shop of a purchase
+    "Halyk Bank: код 482113 для оплаты 12 500 KZT в WILDBERRIES.KZ. Никому не сообщайте код!",
+    "Код 482113. Сумма 5990 тг. OZON.RU. Не сообщайте код никому",
+    "Покупка: chocofood.kz 4500 тг. Код 4821. Никому не сообщайте",
+    "Код подтверждения 4821. Покупка ALIEXPRESS.COM 3 200 тг, карта *1234. Никому не говорите код",
+    "Код подтверждения 448190 для оплаты 12 500 ₸ в OZON.KZ. Не сообщайте код никому. Halyk Bank",
+    "Растау коды 4821. Төлем 5 400 ₸ WILDBERRIES.KZ. Кодты ешкімге айтпаңыз",
+    "Your verification code is 4821. Payment of 20.00 USD at SPOTIFY.COM. Do not share it with anyone",
+]
+
+
+def test_code_sms_with_an_outside_address_is_found():
+    for text in CODE_WITH_OUTSIDE_LINK:
+        assert fraud_logic.is_code_with_outside_link(text), text
+        assert not fraud_logic.is_code_notification(text), text
+    for text in CODE_WITHOUT_OUTSIDE_LINK + ["", None]:
+        assert not fraud_logic.is_code_with_outside_link(text), text
+
+
+def test_code_sms_has_an_outside_address_or_is_genuine_never_both():
+    # LOOKALIKE_ADDRESSES are all outside addresses, OFFICIAL_ADDRESSES are none
+    sms = "Ваш код 4821. Никому не сообщайте. {}"
+    for d in LOOKALIKE_ADDRESSES:
+        assert fraud_logic.is_code_with_outside_link(sms.format(d)), d
+    for d in OFFICIAL_ADDRESSES:
+        assert not fraud_logic.is_code_with_outside_link(sms.format(d)), d
+    for d in fraud_logic.OFFICIAL_SMS_DOMAINS:
+        for written in [d, d.upper(), f"my.{d}", f"https://{d}/x", f"Срок 5 мин.{d}", f"{d}.Спасибо", f"info@{d}"]:
+            assert not fraud_logic.is_code_with_outside_link(sms.format(written)), written
+    # the autofill line is no link, but only on its own
+    assert fraud_logic.is_code_with_outside_link(sms.format("kaspi.kz@evil.biz #4821"))
+    assert fraud_logic.is_code_with_outside_link(sms.format("@kolesa.kz #4821 evil.biz"))
+
+
+def test_outside_address_in_the_projects_messages():
+    # one scam of the check file; none of the 2,242 real ordinary SMS
+    # (real_holdout.csv) and no other message
+    hits, ordinary = [], 0
+    for path in [p for d in ("bank", "external", "family", "schemes") for p in sorted((ROOT / "data" / d).glob("*.csv"))]:
+        with open(path, encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                ordinary += path.name == "real_holdout.csv" and row["label"] == "0"
+                if fraud_logic.is_code_with_outside_link(row["text"]):
+                    hits.append((path.name, row["label"], row["text"]))
+    assert ordinary == 2242
+    assert hits == [("code_sms_check.csv", "1", "Ваш код: 3108. Никому не сообщайте. Подтвердите операцию по ссылке halyk-confirm.com")]
+
+
 def test_no_official_sms_domain_is_reported_as_a_fake():
     for d in fraud_logic.OFFICIAL_SMS_DOMAINS:
         assert fraud_logic.brand_impersonation(d) is None, d
