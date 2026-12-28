@@ -16,6 +16,11 @@ on:
       - "android/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      stress:
+        description: "Only send 20 scam SMS to three emulators and time the warnings. Publishes nothing."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -79,7 +84,7 @@ jobs:
           path: AI-Fraud-Detector.apk
 
       - name: Publish to the "android-latest" release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !inputs.stress
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -96,6 +101,7 @@ jobs:
     # website there, installs the APK, sends it a scam SMS and checks the app
     # posts a warning; screenshots go to the android-latest release.
     needs: build
+    if: ${{ !inputs.stress }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -138,3 +144,56 @@ jobs:
           ls -la emulator-out || exit 0
           gh release upload android-latest emulator-out/*.png \
             --repo "$GITHUB_REPOSITORY" --clobber || true
+
+  stress:
+    # Started by hand only: does every scam SMS get its warning, and how fast?
+    # Several emulators, because the loss seen in the check above happens once
+    # per installation, and rarely.
+    needs: build
+    if: ${{ inputs.stress }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        emulator: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: AI-Fraud-Detector-apk
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: device-tests
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          # the device tests first, as in the check above: the same load
+          script: |
+            bash android/ci/device_tests.sh run
+            bash android/ci/warning_stress.sh AI-Fraud-Detector.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stress-${{ matrix.emulator }}-${{ github.run_attempt }}
+          path: emulator-out

@@ -83,3 +83,10 @@ def test_the_command_line_and_its_exit_codes():
     assert run("posted", both[0])[0] == 0 and run("posted", "russian=other")[0] == 1
     assert run("sms", *both)[1].count(";") == 1
     assert "notification_canceled" in run("events")[1]
+
+
+def test_the_stress_sms():
+    texts = (CI / "stress_sms.txt").read_text(encoding="utf-8").splitlines()
+    assert len(texts) == len(set(texts)) == 20
+    # one SMS holds 70 characters outside the Latin alphabet, 160 in it
+    assert all(len(t) <= (160 if t.isascii() else 70) and t == t.strip() for t in texts)
