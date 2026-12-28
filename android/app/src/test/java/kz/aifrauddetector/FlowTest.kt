@@ -105,6 +105,35 @@ class FlowTest {
         assertEquals("marked \"not fraud\"", 0, warnings().size)
     }
 
+    /** Google Messages on Android 14, as android/ci/warning_stress.sh saw it:
+     *  an SMS from anyone brings every chat again and a summary of all chats. */
+    @Test
+    fun chatsThatComeAgainWithEveryNewSmsStaySilent() {
+        val sms = "com.google.android.apps.messaging"
+        val scam = "Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"
+        val ordinary = "Привет! Урок математики перенесли на пятницу, не забудь тетрадь"
+        val t = 1_798_488_516_487L
+        val summary = Notification.Builder(ctx, "x").setSmallIcon(R.drawable.ic_stat_shield)
+            .setStyle(Notification.InboxStyle().addLine("+7 700 000 00 00: $scam"))
+            .setGroup("chats").setGroupSummary(true).build()
+        post(sms, conversation(scam to t))
+        assertEquals(1, warnings().size)
+
+        nm.cancelAll()
+        post(sms, conversation(scam to t))
+        post(sms, summary)
+        assertEquals("somebody else's SMS came", 0, warnings().size)
+        // Android can drop the notification with the repeat, then the next one has it
+        val chat = conversation(scam to t, scam to t + 69_834, ordinary to t + 101_294)
+        post(sms, chat)
+        assertEquals("the same text sent again", 1, warnings().size)
+
+        nm.cancelAll()
+        post(sms, chat)
+        post(sms, summary)
+        assertEquals("nothing new", 0, warnings().size)
+    }
+
     /** The model gives this message 0.99998; without the list of common words
      *  "здравствуйте" is third among its suspicious words. */
     @Test
