@@ -11,7 +11,31 @@ PKG=kz.aifrauddetector
 OUT=emulator-out
 mkdir -p "$OUT"
 
+# Warnings were missing in 3 of about 45 runs, and those runs kept no log. So
+# the steps are marked in the emulator's own log, and a failed check prints what
+# happened to each SMS, and the events about our app, before the emulator is gone.
+mark() { adb shell log -t FraudSmoke "'$1'"; }
+report() {
+  timeout 20 adb logcat -d -v epoch -b events,main |
+    python3 android/ci/warning_report.py "$@" "russian=${SCAM:-}" "latin=${LATIN:-}" "after-stop=${LATER:-}"
+}
+why() {
+  local code=$?
+  [ $code -eq 0 ] && return
+  echo "What happened to our warnings:"
+  report table
+  echo "Our notification listener: $(timeout 20 adb shell dumpsys notification | sed -n '/Live notification listeners/,/Snoozed notification listeners/p' | grep -c "$PKG") connected"
+  echo "Events about our app, in seconds after the installation:"
+  report events | tail -60
+  echo "Android's messages about our package:"
+  timeout 20 adb shell dumpsys activity broadcasts history |
+    awk -v pkg="$PKG" '/act=/ {ours = /PACKAGE_(ADDED|REMOVED|REPLACED|RESTARTED)/ && index($0, pkg)} ours && /act=|enqueueClockTime|dispatchTime|enq=/' | cut -c1-250 | head -20
+  exit $code
+}
+trap why EXIT
+
 adb install -r "$APK"
+mark installed
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 adb shell cmd notification allow_listener $PKG/$PKG.NotificationWatcher
 adb shell am start -W -n $PKG/.MainActivity
@@ -39,6 +63,7 @@ ours_in() { grep -o "0|$PKG|[-0-9]*|" "$1" | sort -u | wc -l; }
 
 SCAM="Срочно! Ваша карта Kaspi заблокирована. Назовите код из SMS сотруднику службы безопасности или перейдите по ссылке http://kaspi-secure.xyz"
 # A scam SMS and an ordinary one, delivered to the emulator's SMS app.
+mark "sent russian"
 adb emu sms send 7001234567 "$SCAM"
 sleep 4
 adb emu sms send 7007654321 "Привет! Урок математики перенесли на пятницу, не забудь тетрадь"
@@ -50,6 +75,7 @@ done
 
 # The light model does not catch this one (0.11), the full model does (0.99+).
 LATIN="Vasha karta zablokirovana, srochno soobshchite kod iz SMS"
+mark "sent latin"
 adb emu sms send 7005550101 "$LATIN"
 for i in $(seq 1 30); do
   adb shell dumpsys notification --noredact > "$OUT/now.txt"
@@ -87,11 +113,14 @@ fi
 
 sms_pkgs=$(grep -oE "pkg=com\.(google\.android\.apps\.messaging|android\.messaging|android\.mms)" "$OUT/notifications.txt" | sort -u | tr '\n' ' ')
 echo "::notice title=emulator::SMS app notifications from: ${sms_pkgs:-none}; notifications from our app: $ours"
+# On good runs too: how close they came to losing a warning (warning_report.py)
+each_sms=$(report sms)
+echo "::notice title=emulator::$(report install). $each_sms"
 if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "$PKG"; then
   echo "::error title=emulator::app crashed: $(grep -A6 'FATAL EXCEPTION' "$OUT/logcat.txt" | tr '\n' ' ' | cut -c1-400)"
   exit 1
 fi
-grep -E "FraudWatcher" "$OUT/logcat.txt" | head -5 | sed 's/^/::warning title=watcher log::/'
+grep -E " [WE] FraudWatcher" "$OUT/logcat.txt" | head -5 | sed 's/^/::warning title=watcher log::/'
 case "$model" in
   "model: full"*) echo "::notice title=emulator::$model"
      # A message that arrives while the model loads waits for it. It took 11 s
@@ -108,16 +137,17 @@ if [ -z "$sms_pkgs" ]; then
   exit 0
 fi
 if [ "$ours" -lt "$seen" ]; then
-  echo "::error title=emulator::$seen fraud warnings were posted and then disappeared ($ours left)"
+  echo "::error title=emulator::$seen fraud warnings were posted and then disappeared ($ours left). $each_sms"
   exit 1
 fi
 if [ "$ours" -lt 1 ]; then
-  echo "::error title=emulator::scam SMS arrived but no fraud warning was posted"
+  echo "::error title=emulator::scam SMS arrived but there is no fraud warning. $each_sms"
   exit 1
 fi
 if [ "$ours" -lt 2 ]; then
   if grep -q "Vasha karta" "$OUT/notifications.txt"; then
-    echo "::error title=emulator::the scam SMS in Latin letters arrived but got no fraud warning"
+    # not always the last one: our warning quotes its SMS, so grep finds it there too
+    echo "::error title=emulator::two scam SMS arrived but only $ours has a fraud warning. $each_sms"
     exit 1
   fi
   echo "::warning title=emulator::the emulator did not show the SMS in Latin letters - that step was not checked here"
@@ -128,7 +158,9 @@ echo "::notice title=emulator::end-to-end OK: scam SMS -> fraud warning ($ours w
 # Android connects it again later. The SMS that came in between is still in the
 # notification shade, and the app must check it there.
 adb shell su 0 kill -9 "$(adb shell pidof $PKG | tr -d '\r')"
-adb emu sms send 7005550102 "Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+LATER="Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+mark "sent after-stop"
+adb emu sms send 7005550102 "$LATER"
 for i in $(seq 1 60); do
   adb shell dumpsys notification --noredact > "$OUT/now.txt"
   now=$(ours_in "$OUT/now.txt")
@@ -137,7 +169,7 @@ for i in $(seq 1 60); do
 done
 rm -f "$OUT/now.txt"
 if [ "$now" -le "$ours" ]; then
-  echo "::error title=emulator::the app was stopped, a scam SMS came, and there was no warning once it was back"
+  echo "::error title=emulator::the app was stopped, a scam SMS came, and there was no new warning once it was back. $(report sms)"
   exit 1
 fi
 echo "::notice title=emulator::the app was stopped, a scam SMS came: it warned once it was back"
