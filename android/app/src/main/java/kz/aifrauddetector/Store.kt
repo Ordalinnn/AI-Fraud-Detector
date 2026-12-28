@@ -41,7 +41,8 @@ class Store(context: Context) {
 
     @Synchronized
     fun addAlert(a: Alert) {
-        val list = (listOf(a) + alerts()).take(MAX_ALERTS)
+        // a repeated message replaces its old warning, as on the screen
+        val list = (listOf(a) + alerts().filter { it.id != a.id }).take(MAX_ALERTS)
         val arr = JSONArray()
         for (x in list) {
             arr.put(JSONObject().put("id", x.id).put("time", x.time).put("app", x.app)

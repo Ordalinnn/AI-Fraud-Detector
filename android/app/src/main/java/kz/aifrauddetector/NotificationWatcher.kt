@@ -88,16 +88,19 @@ class NotificationWatcher : NotificationListenerService() {
     /** Message texts carried by a notification. MessagingStyle (WhatsApp,
      *  Telegram, Google Messages) lists every message of the conversation;
      *  others put the text in EXTRA_BIG_TEXT / EXTRA_TEXT / EXTRA_TEXT_LINES. */
-    private fun candidateTexts(extras: Bundle): List<CharSequence?> {
-        val out = ArrayList<CharSequence?>()
+    private fun candidateTexts(extras: Bundle): List<Messages.Message> {
+        val out = ArrayList<Messages.Message>()
         @Suppress("DEPRECATION")
         val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (messages != null) {
-            for (m in messages) (m as? Bundle)?.getCharSequence("text")?.let { out.add(it) }
+            for (m in messages) {
+                val b = m as? Bundle ?: continue
+                b.getCharSequence("text")?.let { out.add(Messages.Message(it, b.getLong("time"))) }
+            }
         }
         if (out.isEmpty()) {
-            out.add(extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
-            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.let { out.addAll(it) }
+            out.add(Messages.Message(extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT)))
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { out.add(Messages.Message(it)) }
         }
         return out
     }

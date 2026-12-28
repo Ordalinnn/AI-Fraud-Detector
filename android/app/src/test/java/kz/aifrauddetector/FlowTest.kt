@@ -42,11 +42,15 @@ class FlowTest {
         Scorer.get(ctx) // loaded here, not by a background warm-up in the middle of a test
     }
 
-    private fun messaging(vararg texts: String): Notification {
+    private fun messaging(vararg texts: String): Notification =
+        conversation(*texts.mapIndexed { i, t -> t to i.toLong() }.toTypedArray())
+
+    /** Messages and the time each was sent. */
+    private fun conversation(vararg messages: Pair<String, Long>): Notification {
         val me = Person.Builder().setName("Me").build()
         val them = Person.Builder().setName("+7 700 000 00 00").build()
         val style = Notification.MessagingStyle(me)
-        texts.forEachIndexed { i, t -> style.addMessage(Notification.MessagingStyle.Message(t, i.toLong(), them)) }
+        for ((text, time) in messages) style.addMessage(Notification.MessagingStyle.Message(text, time, them))
         return Notification.Builder(ctx, "x").setSmallIcon(R.drawable.ic_stat_shield).setStyle(style).build()
     }
 
@@ -75,6 +79,29 @@ class FlowTest {
         // WhatsApp re-posts the whole conversation with the next message:
         post("com.whatsapp", messaging("Привет, как дела?", scam, "Ок, жду"))
         assertEquals("same scam must not be warned about twice", 1, Store(ctx).alerts().size)
+    }
+
+    @Test
+    fun theSameScamSentAgainWarnsAgain() {
+        val sms = "com.google.android.apps.messaging"
+        val scam = "Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"
+        val other = "Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+        val t = 1_798_000_000_000L
+        post(sms, conversation(scam to t))
+        post(sms, conversation(other to t + 20_000))
+        assertEquals(2, warnings().size)
+
+        nm.cancelAll() // the user swiped them away
+        post(sms, conversation(scam to t, "Ок, жду" to t + 30_000))
+        assertEquals("the same message posted again", 0, warnings().size)
+        post(sms, conversation(scam to t, "Ок, жду" to t + 30_000, scam to t + 60_000))
+        assertEquals("the same text sent a minute later", 1, warnings().size)
+        assertEquals("one entry for each text, the newest first", listOf(scam, other), Store(ctx).alerts().map { it.text })
+
+        nm.cancelAll()
+        Store(ctx).addMistake(Mistakes.makeEntry(scam, predictedFraud = true, probability = 0.97, source = "test"))
+        post(sms, conversation(scam to t + 120_000))
+        assertEquals("marked \"not fraud\"", 0, warnings().size)
     }
 
     /** The model gives this message 0.99998; without the list of common words
