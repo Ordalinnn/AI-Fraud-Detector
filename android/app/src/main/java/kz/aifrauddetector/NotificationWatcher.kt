@@ -18,6 +18,7 @@ class NotificationWatcher : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        Log.i(TAG, "listener connected")
         Scorer.warmUp(this)
         // Phones stop apps in the background, and Android connects us again
         // later. What came in between is still in the notification shade.
@@ -29,6 +30,11 @@ class NotificationWatcher : NotificationListenerService() {
             null
         }
         missed?.forEach { onNotificationPosted(it) }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        Log.i(TAG, "listener disconnected")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -74,6 +80,7 @@ class NotificationWatcher : NotificationListenerService() {
                 )
                 store.addAlert(alert)
                 Alerts.show(this, alert)
+                Log.i(TAG, "warning posted") // never the message itself
             }
         }
     }
