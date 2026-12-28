@@ -1,6 +1,6 @@
 """
 Does adding genuine-format bank notifications (data/bank/) fix false alarms
-on real bank SMS without losing scams?
+on bank-style SMS (written by us) without losing scams?
 
 Compares two systems that differ ONLY in the bank-notification file:
   A  current training data (app.py `data` + 400 real UCI SMS)

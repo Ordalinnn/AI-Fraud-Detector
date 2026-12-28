@@ -164,6 +164,10 @@
     a.rel = "noopener noreferrer";
     a.title = strings.detailsOpenSiteNote;
     d.appendChild(a);
+    // on its own line under the link: a hover title is easy to miss
+    const siteNote = mk(doc, "div");
+    siteNote.appendChild(mk(doc, "span", "afd-note", strings.detailsOpenSiteNote));
+    d.appendChild(siteNote);
     return d;
   }
 
