@@ -42,11 +42,15 @@ class FlowTest {
         Scorer.get(ctx) // loaded here, not by a background warm-up in the middle of a test
     }
 
-    private fun messaging(vararg texts: String): Notification {
+    private fun messaging(vararg texts: String): Notification =
+        conversation(*texts.mapIndexed { i, t -> t to i.toLong() }.toTypedArray())
+
+    /** Messages and the time each was sent. */
+    private fun conversation(vararg messages: Pair<String, Long>): Notification {
         val me = Person.Builder().setName("Me").build()
         val them = Person.Builder().setName("+7 700 000 00 00").build()
         val style = Notification.MessagingStyle(me)
-        texts.forEachIndexed { i, t -> style.addMessage(Notification.MessagingStyle.Message(t, i.toLong(), them)) }
+        for ((text, time) in messages) style.addMessage(Notification.MessagingStyle.Message(text, time, them))
         return Notification.Builder(ctx, "x").setSmallIcon(R.drawable.ic_stat_shield).setStyle(style).build()
     }
 
@@ -73,8 +77,61 @@ class FlowTest {
         assertTrue(a.probability >= 0.5)
 
         // WhatsApp re-posts the whole conversation with the next message:
+        nm.cancelAll()
         post("com.whatsapp", messaging("Привет, как дела?", scam, "Ок, жду"))
-        assertEquals("same scam must not be warned about twice", 1, Store(ctx).alerts().size)
+        assertEquals("same scam must not be warned about twice", 0, warnings().size)
+    }
+
+    @Test
+    fun theSameScamSentAgainWarnsAgain() {
+        val sms = "com.google.android.apps.messaging"
+        val scam = "Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"
+        val other = "Служба безопасности банка: на вас оформляют кредит, срочно назовите код из SMS"
+        val t = 1_798_000_000_000L
+        post(sms, conversation(scam to t))
+        post(sms, conversation(other to t + 20_000))
+        assertEquals(2, warnings().size)
+
+        nm.cancelAll() // the user swiped them away
+        post(sms, conversation(scam to t, "Ок, жду" to t + 30_000))
+        assertEquals("the same message posted again", 0, warnings().size)
+        post(sms, conversation(scam to t, "Ок, жду" to t + 30_000, scam to t + 60_000))
+        assertEquals("the same text sent a minute later", 1, warnings().size)
+        assertEquals("one entry for each text, the newest first", listOf(scam, other), Store(ctx).alerts().map { it.text })
+
+        nm.cancelAll()
+        Store(ctx).addMistake(Mistakes.makeEntry(scam, predictedFraud = true, probability = 0.97, source = "test"))
+        post(sms, conversation(scam to t + 120_000))
+        assertEquals("marked \"not fraud\"", 0, warnings().size)
+    }
+
+    /** Google Messages on Android 14, as android/ci/warning_stress.sh saw it:
+     *  an SMS from anyone brings every chat again and a summary of all chats. */
+    @Test
+    fun chatsThatComeAgainWithEveryNewSmsStaySilent() {
+        val sms = "com.google.android.apps.messaging"
+        val scam = "Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"
+        val ordinary = "Привет! Урок математики перенесли на пятницу, не забудь тетрадь"
+        val t = 1_798_488_516_487L
+        val summary = Notification.Builder(ctx, "x").setSmallIcon(R.drawable.ic_stat_shield)
+            .setStyle(Notification.InboxStyle().addLine("+7 700 000 00 00: $scam"))
+            .setGroup("chats").setGroupSummary(true).build()
+        post(sms, conversation(scam to t))
+        assertEquals(1, warnings().size)
+
+        nm.cancelAll()
+        post(sms, conversation(scam to t))
+        post(sms, summary)
+        assertEquals("somebody else's SMS came", 0, warnings().size)
+        // Android can drop the notification with the repeat, then the next one has it
+        val chat = conversation(scam to t, scam to t + 69_834, ordinary to t + 101_294)
+        post(sms, chat)
+        assertEquals("the same text sent again", 1, warnings().size)
+
+        nm.cancelAll()
+        post(sms, chat)
+        post(sms, summary)
+        assertEquals("nothing new", 0, warnings().size)
     }
 
     /** The model gives this message 0.99998; without the list of common words
@@ -101,20 +158,22 @@ class FlowTest {
         post(sms, plain("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка"))
         assertEquals(1, Store(ctx).alerts().size)
 
+        // how many warnings the app posts once it is back
         fun restartedWith(vararg shade: Pair<Notification, Long>): Int {
+            nm.cancelAll()
             watcher = Robolectric.buildService(NotificationWatcher::class.java).create().get()
             for ((n, time) in shade) shadowOf(watcher).addActiveNotification(StatusBarNotification(
                 sms, sms, n.hashCode(), null, 10123, 0, 0, n, Process.myUserHandle(), time))
             watcher.onListenerConnected()
-            return Store(ctx).alerts().size
+            return warnings().size
         }
         val now = System.currentTimeMillis()
         val old = plain("Ваша карта заблокирована, срочно назовите код из SMS сотруднику банка") to now - 60_000
-        assertEquals("checked before the stop: no second warning", 1, restartedWith(old))
+        assertEquals("checked before the stop: no second warning", 0, restartedWith(old))
         val new = plain(scam) to now + 60_000
-        assertEquals("came while the app was stopped", 2, restartedWith(old, new))
+        assertEquals("came while the app was stopped", 1, restartedWith(old, new))
         assertEquals(scam, Store(ctx).alerts().first().text)
-        assertEquals("nothing new since", 2, restartedWith(old, new))
+        assertEquals("nothing new since", 0, restartedWith(old, new))
     }
 
     @Test

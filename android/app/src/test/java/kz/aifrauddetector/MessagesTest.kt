@@ -27,11 +27,43 @@ class MessagesTest {
     @Test
     fun conversationRepostedInEveryNotificationIsCheckedOnce() {
         val cache = Messages.SeenCache()
-        val first = Messages.newTexts("com.whatsapp", listOf("Привет, как дела у тебя?"), cache)
+        val first = Messages.newTexts("com.whatsapp", listOf(Messages.Message("Привет, как дела у тебя?")), cache)
         val second = Messages.newTexts("com.whatsapp",
-            listOf("Привет, как дела у тебя?", "Назови код из SMS срочно"), cache)
+            listOf(Messages.Message("Привет, как дела у тебя?"), Messages.Message("Назови код из SMS срочно")), cache)
         assertEquals(listOf("Привет, как дела у тебя?"), first)
         assertEquals(listOf("Назови код из SMS срочно"), second)
+    }
+
+    @Test
+    fun theSameTextIsNewAgainOnlyInALaterMessage() {
+        val text = "Назови код из SMS срочно"
+        val cache = Messages.SeenCache()
+        // one notification with this text sent at these times: is it to be checked, once?
+        fun isNew(app: String, vararg times: Long): Boolean {
+            val found = Messages.newTexts(app, times.map { Messages.Message(text, it) }, cache)
+            assertTrue("$found", found.isEmpty() || found == listOf(text))
+            return found.isNotEmpty()
+        }
+        val t = 1_798_000_000_000L
+        assertTrue(isNew("com.whatsapp", t))
+        assertFalse("the conversation posted again", isNew("com.whatsapp", t))
+        assertFalse("not more than 5 s later", isNew("com.whatsapp", t + 5_000))
+        assertTrue("sent again", isNew("com.whatsapp", t + 10_001))
+        assertFalse("an older copy", isNew("com.whatsapp", t))
+        assertFalse("both posted again", isNew("com.whatsapp", t, t + 10_001))
+        assertTrue("two more at once", isNew("com.whatsapp", t, t + 60_000, t + 120_000))
+        assertFalse(isNew("com.whatsapp", t + 60_000))
+        assertFalse("no time: as before", isNew("com.whatsapp", 0))
+        assertTrue("another app", isNew("org.telegram.messenger", t))
+    }
+
+    @Test
+    fun withoutAMessageTimeARepeatedTextStaysSilent() {
+        val cache = Messages.SeenCache()
+        assertTrue(cache.firstTime("p", "a"))
+        assertFalse(cache.firstTime("p", "a"))
+        assertFalse("can be the same message, now with its time", cache.firstTime("p", "a", 1_000_000))
+        assertTrue(cache.firstTime("p", "a", 1_005_001))
     }
 
     @Test
