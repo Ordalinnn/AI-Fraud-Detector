@@ -1,7 +1,9 @@
 # AI Fraud Detector — Browser Extension
 
-A standalone Chrome/Edge extension version of the AI Fraud Detector. It runs
-entirely on your device — no server, no network request, no data collection.
+A standalone Chrome/Edge extension version of the AI Fraud Detector. It checks
+messages on your device, without a server. Message text leaves the device only
+if you press "Full analysis on the website" in the details panel: the link
+opens our website and sends it up to 1,500 characters of that message.
 
 ## What it does
 
@@ -33,8 +35,9 @@ entirely on your device — no server, no network request, no data collection.
   you pick one, the browser's language is used.
 
 Everything runs inside the extension. Message text goes from the page to the
-extension's own background worker and only a number comes back; there is no
-server and no network request.
+extension's own background worker and only a number comes back; the
+check uses no server. Only the "Full analysis on the website" link sends text
+out, and a line under it says so.
 
 ## How it detects fraud
 

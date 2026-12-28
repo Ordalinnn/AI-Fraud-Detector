@@ -2,11 +2,12 @@
 //
 // Runs the website's own model in the browser — the same files as the
 // browser extension (lib/, copied by scripts/build_web_checker.py), so the
-// percentage is the one the website shows. The message never leaves the
-// phone: an iPhone Shortcut opens this page with the text after "#text=",
-// and a URL fragment is not sent to any server. sw.js keeps the page and
-// the model on the phone, so it also opens with no internet and when the
-// website is asleep.
+// percentage is the one the website shows. The check itself sends nothing:
+// an iPhone Shortcut opens this page with the text after "#text=", and a URL
+// fragment is not sent to any server. The text goes to the website only when
+// the user taps the link to it (siteLink), and the link says so. sw.js keeps
+// the page and the model on the phone, so it also opens with no internet and
+// when the website is asleep.
 
 (function () {
   "use strict";
@@ -14,7 +15,7 @@
   const PAGE = {
     kz: {
       pageTitle: "Хабарламаны тексеру",
-      subtitle: "Телефонның өзінде тексеріледі — мәтін ешқайда жіберілмейді",
+      subtitle: "Телефонның өзінде тексеріледі",
       placeholder: "Күдікті SMS-ті, хабарламаны немесе қоңырау мәтінін осында қойыңыз…",
       paste: "📋 Қою",
       clear: "Тазалау",
@@ -39,7 +40,7 @@
     },
     ru: {
       pageTitle: "Проверка сообщения",
-      subtitle: "Проверка идёт на телефоне — текст никуда не отправляется",
+      subtitle: "Проверка идёт на самом телефоне",
       placeholder: "Вставьте сюда подозрительное SMS, сообщение или текст звонка…",
       paste: "📋 Вставить",
       clear: "Очистить",
@@ -64,7 +65,7 @@
     },
     en: {
       pageTitle: "Check a message",
-      subtitle: "Checked on your phone — the text is not sent anywhere",
+      subtitle: "Checked on your phone",
       placeholder: "Paste a suspicious SMS, message or call transcript here…",
       paste: "📋 Paste",
       clear: "Clear",

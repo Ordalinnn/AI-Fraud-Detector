@@ -32,7 +32,7 @@
     <string name="alerts_empty">No warnings yet.</string>
     <string name="btn_clear">Clear list</string>
     <string name="demo_text">Hello, this is the Kaspi security service. There is a suspicious transfer on your card. Tell us the SMS code to cancel it.</string>
-    <string name="privacy_note">🔒 The app has no internet access: message text is never sent anywhere, all checking happens on the phone. The warning list is stored only here and removed with “Clear list”.</string>
+    <string name="privacy_note">🔒 The app has no internet access: all checking happens on the phone. Message text leaves the phone only if you press “Full analysis on the website” or “Share file (CSV)”. The warning list (up to 20) and marked mistakes (up to 500) are stored with the message text only here. “Clear list” removes the warnings, “Clear marks” removes the marks.</string>
     <string name="channel_name">Fraud warnings</string>
     <string name="channel_desc">Messages that look like fraud</string>
     <string name="alert_title">⚠️ Looks like fraud (%1$d%%)</string>

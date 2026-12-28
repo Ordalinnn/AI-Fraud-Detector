@@ -133,6 +133,10 @@ test("clicking the label shows what is suspicious, clicking again hides it", asy
   const link = details.querySelector("a.afd-link");
   assert.ok(link.href.startsWith("https://ai-fraud-detector-p6jkftqrssphfcsxxepipo.streamlit.app/?text="));
   assert.equal(decodeURIComponent(link.href.split("?text=")[1]), text);
+  // the link sends the text to the website: said in plain sight, not only on hover
+  const siteNote = link.nextElementSibling.querySelector(".afd-note");
+  assert.equal(siteNote.textContent, "Откроет наш сайт и передаст ему текст этого сообщения");
+  assert.equal(link.title, siteNote.textContent);
 
   badge.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   assert.equal(details.hidden, true);

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI Fraud Detector",
   "short_name": "FraudDetector",
-  "description": "Checks messages for scam/fraud on your device: automatically in WhatsApp Web, Telegram Web and Gmail, or any selected text. Nothing is sent to a server.",
+  "description": "Checks messages for scam/fraud on your device: automatically in WhatsApp Web, Telegram Web and Gmail, or any selected text.",
   "version": "1.6.2",
   "minimum_chrome_version": "88",
   "icons": {
