@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / "android" / "ci"
 sys.path.insert(0, str(CI))
-from warning_report import handled_installation, install_line, outcome, read, warning_id  # noqa: E402
+from warning_report import handled_installation, install_line, outcome, read, until_repeated, warning_id  # noqa: E402
 
 RUSSIAN = "Срочно! Ваша карта Kaspi заблокирована"
 LATIN = "Vasha karta zablokirovana, srochno soobshchite kod iz SMS"
@@ -72,6 +72,20 @@ def test_a_changed_text_is_matched_by_time_and_said_so():
     assert outcome(read(LOST_THE_FIRST[:8] + [summary]), "latin", LATIN)[0] == "none"
 
 
+def test_the_same_sms_sent_twice_needs_two_warnings():
+    again = [line(20, "FraudSmoke", "sent again")]
+    texts = [["russian", RUSSIAN], ["again", RUSSIAN]]
+
+    def states(lines):
+        log = read(lines)
+        return [outcome(until_repeated(log, name, text, texts), name, text)[0] for name, text in texts]
+    first = LOST_THE_FIRST[:5]  # sent, and its warning is there
+    assert states(first + again + [posted(21, RUSSIAN)]) == ["there", "there"]
+    assert states(first + again) == ["there", "none"]
+    # the second warning is not taken for the first one
+    assert states(first[:4] + again + [posted(21, RUSSIAN)]) == ["none", "there"]
+
+
 def test_an_sms_notification_after_the_next_mark_is_not_counted():
     other = [line(9.4, "FraudSmoke", "an ordinary SMS")] + LOST_THE_FIRST[3:4]
     assert "SMS app posted no notification" in outcome(read(LOST_THE_FIRST[:3] + other), "russian", RUSSIAN)[2]
@@ -101,7 +115,6 @@ def test_the_command_line_and_its_exit_codes():
     # a changed text must not keep the stress check waiting
     assert run("posted", "russian=other")[0] == 0
     assert run("sms", *both)[1].count(";") == 1
-    assert "notification_canceled" in run("events")[1]
     assert "no longer holds it" in run("sms", "after-stop=x")[1]
 
 

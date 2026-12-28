@@ -10,7 +10,6 @@ marks ("FraudSmoke: sent latin"), all with the time of the same clock.
     warning_report.py table  NAME=TEXT .. the same as a table; exit code 1 if
                                           an SMS has no warning in the end
     warning_report.py posted NAME=TEXT    exit code 0 once it was warned about
-    warning_report.py events              the lines about our app, shortened
 
 Android 14 source, NotificationManagerService.mPackageIntentReceiver: when the
 message "a package was installed, updated or stopped" arrives, it removes all
@@ -30,7 +29,6 @@ REASONS = {1: "tapped", 2: "swiped away", 3: "'clear all'", 5: "Android handled 
            10: "a notification listener removed it", 11: "a notification listener removed all",
            12: "its group was removed", 17: "its channel was switched off"}
 NO_MARKS = "no mark of a sent SMS in the log: none was sent, or the log no longer holds it"
-OURS = re.compile(r"notification_(enqueue|cancel|cancel_all|canceled)|am_(kill|proc_died|proc_start|crash|schedule_service_restart)")
 
 
 def read(lines):
@@ -104,6 +102,14 @@ def outcome(log, name, text, others=()):
     return "there", delay, f"warning after {delay:.1f} s{note}, still there"
 
 
+def until_repeated(log, name, text, texts):
+    """The log before the same text was sent again: what follows is about that SMS."""
+    sent = mark(log, f"sent {name}") or 0
+    again = [mark(log, f"sent {n}") or 0 for n, t in texts if t == text]
+    end = min((t for t in again if t > sent), default=float("inf"))
+    return [line for line in log if line[0] < end]
+
+
 def install_line(log):
     done = mark(log, "installed")
     times = handled_installation(log)
@@ -121,14 +127,9 @@ def main(argv):
     log = read(sys.stdin)
     if command == "install":
         print(install_line(log))
-    elif command == "events":
-        start = mark(log, "installed") or 0
-        for t, tag, msg in log:
-            if tag in ("FraudSmoke", "FraudWatcher") or (OURS.fullmatch(tag) and PKG in msg):
-                print(f"{t - start:+8.1f} s  {tag}: {msg[:170]}")
     else:
         numbers = {str(warning_id(text)) for _, text in texts}
-        found = [(name, text, outcome(log, name, text, numbers)) for name, text in texts]
+        found = [(name, text, outcome(until_repeated(log, name, text, texts), name, text, numbers)) for name, text in texts]
         found = [f for f in found if f[2]]
         if command == "posted":
             return 0 if found and all(o[0] != "none" for _, _, o in found) else 1

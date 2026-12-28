@@ -11,28 +11,13 @@ PKG=kz.aifrauddetector
 OUT=emulator-out
 mkdir -p "$OUT"
 
-# Warnings were missing in 3 of about 45 runs, and those runs kept no log. So
-# the steps are marked in the emulator's own log, and a failed check prints what
-# happened to each SMS, and the events about our app, before the emulator is gone.
+# Marks in the emulator's own log: warning_report.py finds by them which of our
+# scam SMS got a warning, and which one lost it.
 mark() { adb shell log -t FraudSmoke "'$1'"; }
 report() {
   timeout 20 adb logcat -d -v epoch -b events,main |
-    python3 android/ci/warning_report.py "$@" "russian=${SCAM:-}" "latin=${LATIN:-}" "after-stop=${LATER:-}"
+    python3 android/ci/warning_report.py "$@" "russian=$SCAM" "latin=$LATIN" "after-stop=${LATER:-}"
 }
-why() {
-  local code=$?
-  [ $code -eq 0 ] && return
-  echo "What happened to our warnings:"
-  report table
-  echo "Our notification listener: $(timeout 20 adb shell dumpsys notification | sed -n '/Live notification listeners/,/Snoozed notification listeners/p' | grep -c "$PKG") connected"
-  echo "Events about our app, in seconds after the installation:"
-  report events | tail -60
-  echo "Android's messages about our package:"
-  timeout 20 adb shell dumpsys activity broadcasts history |
-    awk -v pkg="$PKG" '/act=/ {ours = /PACKAGE_(ADDED|REMOVED|REPLACED|RESTARTED)/ && index($0, pkg)} ours && /act=|enqueueClockTime|dispatchTime|enq=/' | cut -c1-250 | head -20
-  exit $code
-}
-trap why EXIT
 
 adb logcat -G 8M # room for all marks and events
 adb install -r "$APK"
@@ -121,7 +106,7 @@ fi
 
 sms_pkgs=$(grep -oE "pkg=com\.(google\.android\.apps\.messaging|android\.messaging|android\.mms)" "$OUT/notifications.txt" | sort -u | tr '\n' ' ')
 echo "::notice title=emulator::SMS app notifications from: ${sms_pkgs:-none}; notifications from our app: $ours"
-# On good runs too: how close they came to losing a warning (warning_report.py)
+# On good runs too: how close they came to losing a warning
 each_sms=$(report sms)
 echo "::notice title=emulator::$(report install). $each_sms"
 if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "$PKG"; then
@@ -129,6 +114,7 @@ if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && grep -A3 "FATAL EXCEPTION" "$O
   exit 1
 fi
 grep -E " [WE] FraudWatcher" "$OUT/logcat.txt" | head -5 | sed 's/^/::warning title=watcher log::/'
+grep " I FraudWatcher" "$OUT/logcat.txt" | tail -9
 case "$model" in
   "model: full"*) echo "::notice title=emulator::$model"
      # A message that arrives while the model loads waits for it. It took 11 s

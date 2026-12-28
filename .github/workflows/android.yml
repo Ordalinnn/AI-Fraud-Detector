@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       stress:
-        description: "Only send 20 scam SMS to three emulators and time the warnings. Publishes nothing."
+        description: "Only send 20 scam SMS (one of them twice) to three emulators and time the warnings. Publishes nothing."
         type: boolean
         default: false
 
