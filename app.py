@@ -337,6 +337,7 @@ FEEDBACK_FILE = Path("feedback.json")
 # shared feedback file keeps the newest N rows, and history files belonging to
 # sessions that never came back are deleted after a month.
 MAX_HISTORY_ENTRIES = 50
+HISTORY_TEXT_CHARS = 70  # the note under "My checks" names this number
 MAX_FEEDBACK_ENTRIES = 5000
 HISTORY_RETENTION_DAYS = 30
 _feedback_lock = threading.Lock()
@@ -344,8 +345,8 @@ _prune_done = False
 
 def _prune_old_history(directory=DATA_DIR, days=HISTORY_RETENTION_DAYS):
     """Deletes history files last written more than `days` days ago and returns
-    how many were removed. Runs once per process (at import) so a redeploy does
-    not rescan the folder on every rerun."""
+    how many were removed. Runs on every page run: Streamlit executes this file
+    anew each time, so _prune_done only stops a second scan within one run."""
     global _prune_done
     if _prune_done:
         return 0
@@ -3083,7 +3084,7 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible, [role="radio"
 .legend-mid      { background: var(--caution-bg);  color: var(--caution);  border-color: var(--caution-line); }
 .legend-high     { background: var(--danger-bg);   color: var(--danger);   border-color: var(--danger-line); }
 .legend-critical { background: var(--critical-bg); color: var(--critical); border-color: var(--critical-line); }
-.empty-result { display: flex; align-items: center; gap: 14px; margin-top: 20px; padding: 20px 22px;
+.empty-result { display: flex; align-items: center; gap: 14px; margin: 20px 0 14px; padding: 20px 22px;
     border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--ink-2); font-size: 17px; }
 .empty-result .sec-ico { background: var(--surface); border: 1px solid var(--border); }
 
@@ -4137,7 +4138,7 @@ if mode != "batch" and analyze and input_text.strip():
         "Verdict": T[VERDICT_BY_LEVEL[risk_class.removeprefix("risk-")][2]],
         "LevelKey": risk_class.removeprefix("risk-"),  # shows the entry in any language later
         "Features": len(explanations),
-        "Text": input_text[:70] + ("..." if len(input_text) > 70 else ""),
+        "Text": input_text[:HISTORY_TEXT_CHARS] + ("..." if len(input_text) > HISTORY_TEXT_CHARS else ""),
     })
     # Keep the in-memory list bounded too, not just the file on disk.
     st.session_state.history = st.session_state.history[-MAX_HISTORY_ENTRIES:]
@@ -4445,6 +4446,9 @@ if st.session_state.history:
 else:
     st.markdown(f'<div class="empty-result"><span class="sec-ico">{icon("table")}</span>'
                 f'<span>{T["no_history"]}</span></div>', unsafe_allow_html=True)
+# Always, before the first check too: people should know it before they check.
+st.caption(T["history_storage_note"].format(chars=HISTORY_TEXT_CHARS, days=HISTORY_RETENTION_DAYS,
+                                            clear=T["clear_history"]))
 
 # =========================
 # INSTALL ON A PHONE - its own section after "My checks" (the only way in;
