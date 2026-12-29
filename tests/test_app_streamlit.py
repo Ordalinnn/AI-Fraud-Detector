@@ -106,6 +106,46 @@ def test_two_sessions_do_not_share_history(isolated_cwd):
     assert "session one" not in json.dumps(history2)
 
 
+def _storage_notes(at):
+    """The captions under "My checks" that say what the server keeps."""
+    T = get_translations(at.session_state["lang"])
+    # 70 and 30 must match HISTORY_TEXT_CHARS and HISTORY_RETENTION_DAYS in app.py
+    note = T["history_storage_note"].format(chars=70, days=30, clear=T["clear_history"])
+    return [c.value for c in at.caption if c.value == note]
+
+
+def test_page_says_what_history_stores_before_the_first_check(isolated_cwd):
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    for lang in LANG_OPTIONS:
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        assert not at.session_state["history"]
+        notes = _storage_notes(at)
+        assert len(notes) == 1, lang
+        for part in ("70", "30", get_translations(lang)["clear_history"]):
+            assert part in notes[0], (lang, part)
+
+
+def test_history_keeps_only_the_start_of_a_message_until_it_is_cleared(isolated_cwd):
+    text = "The start of a long message. " + "x" * 41 + "THE REST IS NOT STORED"
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    _submit_message(at, text)
+    assert not at.exception, at.exception
+    history_path = isolated_cwd / "session_data" / f"history_{at.session_state['session_id']}.json"
+    entries = json.loads(history_path.read_text(encoding="utf-8"))
+    assert [e["Text"] for e in entries] == [text[:70] + "..."]
+    assert "THE REST" not in history_path.read_text(encoding="utf-8")
+    assert len(_storage_notes(at)) == 1
+
+    # The note promises that this button deletes the text from the server.
+    at.button(key="clear_history_btn").click().run()
+    assert not at.exception, at.exception
+    assert json.loads(history_path.read_text(encoding="utf-8")) == []
+    assert len(_storage_notes(at)) == 1
+
+
 def test_feedback_button_appends_to_shared_feedback_file(isolated_cwd):
     at = AppTest.from_file(APP_PATH, default_timeout=90)
     at.run()
