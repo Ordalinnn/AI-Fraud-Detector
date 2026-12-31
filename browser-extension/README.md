@@ -21,9 +21,16 @@ opens our website and sends it up to 1,500 characters of that message.
 - **"The model is wrong"**: after a check in the popup and as "Not fraud" in
   the in-page panel. "Not fraud" takes effect at once: the red label turns
   into a quiet note and that exact message is not flagged again on this
-  computer (until the marks are cleared in the popup). Reports stay in
-  chrome.storage; the popup downloads them as CSV in the team's
-  real-message format (`data/real/README.md`).
+  computer (until the marks are cleared in the popup). Reports (up to 500,
+  the first 2,000 characters of each message) stay in `chrome.storage.local`
+  until "Clear" is pressed in the popup or the extension is removed; the popup
+  downloads them as CSV in the team's real-message format
+  (`data/real/README.md`).
+- **The last check** (text and result, from the popup or a right-click) is
+  kept in `chrome.storage.session`, in memory only, so the popup can show it
+  again: until "Clear text and result" is pressed or the browser closes.
+  Chrome before 102 has no such storage: there it is not kept, and a
+  right-click check shows only its notification.
 - **Disguised text** ("к0д", Latin look-alike letters, "к о д ы", invisible
   characters) is undone before the model reads it (`normalize.js`, same
   algorithm as the site and the Android app) and shown as a warning sign.

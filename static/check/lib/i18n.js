@@ -6,6 +6,7 @@ const DEFAULT_LANG = "en";
 
 const TRANSLATIONS = {
   en: {
+    clearCheckBtn: "Clear text and result",
     mistakeFlaggedBtn: "👎 Not fraud — the model is wrong",
     mistakeMissedBtn: "⚠️ It IS fraud — the model is wrong",
     mistakeThanks: "Thanks! Marked. Saved only on this computer.",
@@ -81,6 +82,7 @@ const TRANSLATIONS = {
     }
   },
   ru: {
+    clearCheckBtn: "Удалить текст и результат",
     mistakeFlaggedBtn: "👎 Это не мошенничество — модель ошиблась",
     mistakeMissedBtn: "⚠️ Это мошенничество — модель ошиблась",
     mistakeThanks: "Спасибо! Отмечено. Хранится только на этом компьютере.",
@@ -156,6 +158,7 @@ const TRANSLATIONS = {
     }
   },
   kz: {
+    clearCheckBtn: "Мәтін мен нәтижені жою",
     mistakeFlaggedBtn: "👎 Бұл алаяқтық емес — модель қателесті",
     mistakeMissedBtn: "⚠️ Бұл алаяқтық — модель қателесті",
     mistakeThanks: "Рахмет! Белгіленді. Тек осы компьютерде сақталады.",
