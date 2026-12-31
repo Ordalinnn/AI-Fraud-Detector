@@ -148,6 +148,7 @@ footer {
   padding: 7px 10px;
 }
 .secondary-btn:hover { background: #f1f5f9; opacity: 1; }
+.secondary-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .link-btn {
   width: auto;
   background: none;

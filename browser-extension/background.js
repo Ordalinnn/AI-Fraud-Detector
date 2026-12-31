@@ -13,6 +13,10 @@ function getScorer() {
   return scorerPromise;
 }
 
+// Versions up to 1.6.2 kept the last checked text on disk for good. Runs at
+// every start of this worker, so also right after an install or an update.
+chrome.storage.local.remove(["lastResult", "lastText"]);
+
 function contextMenuTitleFor(lang) {
   return self.I18N.strings(lang).contextMenuTitle;
 }
@@ -50,10 +54,14 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
     const s = self.I18N.strings(lang);
     const result = self.FraudDetector.analyzeText(info.selectionText, scorer);
 
-    chrome.storage.local.set({
-      lastResult: result,
-      lastText: info.selectionText
-    });
+    // For the popup. In memory only, gone when the browser closes; Chrome
+    // before 102 has no such storage, and there the text is not kept.
+    if (chrome.storage.session) {
+      chrome.storage.session.set({
+        lastResult: result,
+        lastText: info.selectionText
+      });
+    }
 
     const message = `${result.pct}%\n${s[result.adviceKey] || (result.isFraud ? s.adviceBad : s.adviceMid)}`;
 

@@ -11,8 +11,12 @@ const autoscanEl = document.getElementById("autoscan");
 const scanStatusEl = document.getElementById("scanStatus");
 const mistakeBtnEl = document.getElementById("mistakeBtn");
 const mistakeThanksEl = document.getElementById("mistakeThanks");
+const clearCheckBtnEl = document.getElementById("clearCheckBtn");
 const mistakesBoxEl = document.getElementById("mistakesBox");
 let lastText = "";
+// The last checked text and its result: in memory only, gone when the browser
+// closes. Chrome before 102 has no such storage: there they are not kept.
+const lastCheckStore = chrome.storage.session;
 const AUTOSCAN_HOSTS = ["web.whatsapp.com", "web.telegram.org", "mail.google.com"];
 
 // The site's full model, run on the device (ensemble.js). Loaded once; if
@@ -37,6 +41,7 @@ function applyStaticText() {
   document.getElementById("footerText").textContent = `${s.footer} · v${chrome.runtime.getManifest().version}`
     + (modelId ? ` · model ${modelId}` : "");
   document.getElementById("analyzeBtn").textContent = s.analyzeBtn;
+  clearCheckBtnEl.textContent = s.clearCheckBtn;
   document.getElementById("autoscanLabel").textContent = s.autoscanLabel;
   document.getElementById("mistakesDownload").textContent = s.mistakesDownload;
   document.getElementById("mistakesClear").textContent = s.mistakesClear;
@@ -126,8 +131,19 @@ document.getElementById("analyzeBtn").addEventListener("click", async () => {
   hideValidationError();
   lastResult = self.FraudDetector.analyzeText(text, await scorerPromise);
   lastText = text;
-  chrome.storage.local.set({ lastResult, lastText: text });
+  if (lastCheckStore) lastCheckStore.set({ lastResult, lastText: text });
   render(lastResult);
+});
+
+clearCheckBtnEl.addEventListener("click", () => {
+  if (lastCheckStore) lastCheckStore.remove(["lastResult", "lastText"]);
+  lastResult = null;
+  lastText = "";
+  inputEl.value = "";
+  resultEl.classList.add("hidden");
+  // the texts of the hidden card go too: links and words from the message
+  for (const el of [riskBannerEl, adviceEl, modelWordsEl, reasonsEl, domainsEl]) clearChildren(el);
+  inputEl.focus(); // the pressed button is hidden now
 });
 
 inputEl.addEventListener("input", () => {
@@ -212,7 +228,7 @@ self.I18N.getLang((lang) => {
   refreshScanStatus();
   document.body.classList.remove("loading");
 
-  chrome.storage.local.get(["lastResult", "lastText"], (data) => {
+  if (lastCheckStore) lastCheckStore.get(["lastResult", "lastText"], (data) => {
     if (data.lastText) { inputEl.value = data.lastText; lastText = data.lastText; }
     if (data.lastResult) {
       lastResult = data.lastResult;
