@@ -341,7 +341,7 @@ TEXT = {
         "warning_language_note": "Хабарламада ескерту сөздері бар («алаяқтар», «ешкімге айтпаңыз»). Полиция, банк пен мектеп осылай жазады, бірақ алаяқтар да хабарламаларын осылай бастайды, ал модель оларды жиі шатастырады. Өзіңіз тексеріңіз: егер хабарлама бірдеңе істеуді сұраса — ақша аудару, кодты айту, сілтемеге өту, қосымша орнату, біреуге қоңырау шалу не жазу, «қауіпсіздік қызметінің» қоңырауын күту — бұл алаяқтар. Ештеңе сұрамаса, бұл кәдімгі ескерту болуы мүмкін. Күмәндансаңыз, банкке немесе полицияға өзіңіз қоңырау шалыңыз.",
         "code_outside_link_note": "Коды бар хабарламада банктер мен қызметтер тізімімізде жоқ мекенжай бар. Жалған SMS көбіне осылай көрінеді. Ол мекенжайды ашпаңыз және кодты сонда енгізбеңіз: кодты өзіңіз сұратқан болсаңыз, оны тек сұратқан жеріңізде ғана енгізіңіз.",
         "safe_count": "Анық белгілері жоқ",
-        "feedback_privacy_note": "Бұл батырмалар хабарламаның алғашқы 200 таңбасын модельді жақсарту үшін серверде сақтайды. Ол басқа келушілерге ешқашан көрсетілмейді.",
+        "feedback_privacy_note": "Бұл түймелер модельді жақсарту үшін хабарламаның басын ({chars} таңбаға дейін), тексеру нәтижесін, жауабыңыз бен оның уақытын сайт серверінде сақтайды. Бұл деректер басқа келушілерге көрсетілмейді. Оларды жою үшін бетті жаппай тұрып төмендегі «{clear}» түймесін басыңыз. Әйтпесе жауабыңыздан кейін {days} күн өткен соң, сайтты біреу ашқан кезде олар өздігінен жойылады.",
         "model_metrics_noise": "Бір тесттегі ~2%-ға дейінгі айырма — шу: ол бір-екі хабарламаға тең.",
     },
     "🇷🇺 RU": {
@@ -647,7 +647,7 @@ TEXT = {
         "warning_language_note": "В сообщении есть слова-предупреждения («мошенники», «никому не сообщайте»). Так пишут полиция, банки и школы, но так же начинают сообщения и мошенники, а модель их часто путает. Проверьте сами: если сообщение просит что-то сделать — перевести деньги, назвать код, перейти по ссылке, установить приложение, позвонить или написать кому-то, ждать звонка «службы безопасности» — это мошенники. Если оно ничего не просит, это может быть обычное предупреждение. Сомневаетесь — позвоните в банк или полицию сами.",
         "code_outside_link_note": "В сообщении с кодом есть адрес, которого нет в нашем списке банков и сервисов. Так часто выглядят поддельные SMS. Не открывайте его и не вводите там код: если вы сами запрашивали код, введите его только там, где запрашивали.",
         "safe_count": "Без явных признаков",
-        "feedback_privacy_note": "Эти кнопки сохраняют первые 200 символов сообщения на сервере, чтобы улучшить модель. Другим посетителям они никогда не показываются.",
+        "feedback_privacy_note": "Эти кнопки сохраняют на сервере сайта начало сообщения (до {chars} символов), результат проверки, ваш ответ и его время, чтобы улучшить модель. Другим посетителям эти данные не показываются. Чтобы удалить их, нажмите «{clear}» ниже до закрытия страницы. Иначе сайт удалит их сам через {days} дней после вашего ответа, как только его кто-нибудь откроет.",
         "model_metrics_noise": "Разница до ~2% на одном тесте — это шум: она равна одному-двум сообщениям.",
     },
     "🇬🇧 EN": {
@@ -953,7 +953,7 @@ TEXT = {
         "warning_language_note": "The message uses warning language (\"scammers\", \"never share\"). Police, banks and schools write like this, but scammers open their messages the same way, and the model often confuses the two. Check for yourself: if the message asks you to do anything — send money, tell a code, follow a link, install an app, call or text someone, wait for a call from a \"security service\" — it is a scam. If it asks for nothing, it may be an ordinary warning. If in doubt, call your bank or the police yourself.",
         "code_outside_link_note": "This message with a code contains an address that is not on our list of banks and services. Fake messages often look like this. Don't open the address and don't enter the code there: if you requested the code yourself, enter it only where you requested it.",
         "safe_count": "No clear signs",
-        "feedback_privacy_note": "These buttons store the first 200 characters of the message on the server to improve the model. They are never shown to other visitors.",
+        "feedback_privacy_note": "These buttons store the start of the message (up to {chars} characters), the result, your answer and its time on this site's server to improve the model. Other visitors never see them. To delete them, press “{clear}” below before you close the page. Otherwise the site deletes them itself {days} days after your answer, the next time anyone opens it.",
         "model_metrics_noise": "Differences under ~2% on a single test are noise: they amount to one or two messages.",
     },
 }

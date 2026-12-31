@@ -335,12 +335,14 @@ FEEDBACK_FILE = Path("feedback.json")
 # be bounded, so a long-running public deployment grew without limit AND kept
 # people's messages forever. History keeps the newest N checks per session, the
 # shared feedback file keeps the newest N rows, and history files belonging to
-# sessions that never came back are deleted after a month.
+# sessions that never came back are deleted after a month, like feedback rows.
 MAX_HISTORY_ENTRIES = 50
 HISTORY_TEXT_CHARS = 70  # the note under "My checks" names this number
 MAX_FEEDBACK_ENTRIES = 5000
 HISTORY_RETENTION_DAYS = 30
-_feedback_lock = threading.Lock()
+# The note under "Was it right?" names both numbers.
+FEEDBACK_TEXT_CHARS = 200
+FEEDBACK_RETENTION_DAYS = 30
 _prune_done = False
 
 def _prune_old_history(directory=DATA_DIR, days=HISTORY_RETENTION_DAYS):
@@ -385,7 +387,7 @@ def _load_json(path):
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):  # broken JSON or broken UTF-8
             logger.warning("Failed to read/parse %s, treating as empty", path, exc_info=True)
             return []
         if not isinstance(data, list):
@@ -418,15 +420,42 @@ def save_history(history):
     after clearing history."""
     _atomic_write_json(_history_file(), list(history)[-MAX_HISTORY_ENTRIES:])
 
-def append_feedback_entry(entry):
-    """Appends one "was this correct?" entry to the shared feedback.json
-    under a lock, re-reading the file first so a concurrent submission from
-    another session in between isn't lost. Only the newest
-    MAX_FEEDBACK_ENTRIES rows are kept."""
-    with _feedback_lock:
+@st.cache_resource(show_spinner=False)
+def _feedback_lock():
+    """One lock for the whole server. A plain module-level lock would be a new
+    one in every page run (see _prune_old_history), and a click in one session
+    could then write back the rows another session has just deleted."""
+    return threading.Lock()
+
+def _is_recent_feedback(row):
+    """Whether a feedback row is young enough to keep. A row whose Time is
+    missing or unreadable counts as old: nobody can tell when it is due."""
+    try:
+        when = datetime.strptime(row["Time"], "%Y-%m-%d %H:%M:%S")
+    except (KeyError, TypeError, ValueError):
+        return False
+    return when >= datetime.now() - timedelta(days=FEEDBACK_RETENTION_DAYS)
+
+def _update_feedback(change=lambda rows: rows):
+    """Rewrites the shared feedback.json as change(rows younger than
+    FEEDBACK_RETENTION_DAYS), under a lock and re-reading the file first so a
+    concurrent submission from another session isn't lost. Only the newest
+    MAX_FEEDBACK_ENTRIES rows are kept. Writes nothing if nothing changed."""
+    with _feedback_lock():
         current = _load_json(FEEDBACK_FILE)
-        current.append(entry)
-        _atomic_write_json(FEEDBACK_FILE, current[-MAX_FEEDBACK_ENTRIES:])
+        kept = change([row for row in current if _is_recent_feedback(row)])[-MAX_FEEDBACK_ENTRIES:]
+        if kept != current:
+            _atomic_write_json(FEEDBACK_FILE, kept)
+
+def append_feedback_entry(entry):
+    """Appends one "was this correct?" entry to the shared feedback.json."""
+    _update_feedback(lambda rows: rows + [entry])
+
+def delete_feedback_of(session_id):
+    """Deletes one session's rows from the shared feedback.json."""
+    _update_feedback(lambda rows: [row for row in rows if row.get("Session") != session_id])
+
+_update_feedback()  # old rows go when anyone opens the site, like old history files
 
 # =========================
 # DEEP ANALYSIS (optional, external — sends text to the Anthropic API)
@@ -4291,7 +4320,7 @@ if mode != "batch" and "last_result" in st.session_state:
         return {
             # the server's clock: one file for all visitors, whose zones differ
             "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "Text": r["input_text"][:200],
+            "Text": r["input_text"][:FEEDBACK_TEXT_CHARS],
             "Predicted": "FRAUD" if r["pred"] == 1 else "SAFE",
             "Verdict": level,
             "Risk %": round(r["prob"] * 100, 1),
@@ -4310,10 +4339,11 @@ if mode != "batch" and "last_result" in st.session_state:
     # These buttons are the one place where a message is stored server-side
     # for other people's benefit, so say so right under them, not only in
     # the README.
-    st.caption(T["feedback_privacy_note"])
+    st.caption(T["feedback_privacy_note"].format(chars=FEEDBACK_TEXT_CHARS, days=FEEDBACK_RETENTION_DAYS,
+                                                 clear=T["clear_history"]))
     if fb_yes:
         append_feedback_entry(_feedback_entry(True))
-        st.session_state["feedback_given"] = True
+        st.session_state["feedback_given"] = st.session_state["feedback_stored"] = True
         st.rerun()
     if fb_no:
         append_feedback_entry(_feedback_entry(False))
@@ -4325,7 +4355,7 @@ if mode != "batch" and "last_result" in st.session_state:
             st.session_state.get("mistakes", []),
             mistakes.make_row(r["input_text"], r["pred"] == 1, r["prob"], "site", today=local_now().date(),
                               said=VERDICT_SAID[level]))
-        st.session_state["feedback_given"] = True
+        st.session_state["feedback_given"] = st.session_state["feedback_stored"] = True
         st.rerun()
     # (The CSV of verdicts marked wrong is offered in "For specialists".)
 
@@ -4421,6 +4451,7 @@ def _history_item(e):
 
 
 st.markdown(section_title("table", T["history"]), unsafe_allow_html=True)
+clear_clicked = False
 if st.session_state.history:
     _entries = list(reversed(st.session_state.history))
     st.markdown('<ol class="hist-list">' + "".join(_history_item(e) for e in _entries[:HISTORY_SHOWN]) + "</ol>",
@@ -4439,13 +4470,21 @@ if st.session_state.history:
             icon=":material/download:",
         )
         clear_clicked = st.button(T["clear_history"], width="stretch", key="clear_history_btn", icon=":material/delete:")
-    if clear_clicked:
-        st.session_state.history = []
-        save_history([])
-        st.rerun()
 else:
     st.markdown(f'<div class="empty-result"><span class="sec-ico">{icon("table")}</span>'
                 f'<span>{T["no_history"]}</span></div>', unsafe_allow_html=True)
+    # An answer given after the list was cleared (the verdict is still shown
+    # then) is stored too, so the button that deletes it must be here.
+    if st.session_state.get("feedback_stored"):
+        clear_clicked = st.button(T["clear_history"], key="clear_history_btn", icon=":material/delete:")
+if clear_clicked:
+    st.session_state.history = []
+    save_history([])
+    delete_feedback_of(_session_id())
+    # "Your feedback was saved" is no longer true either.
+    for k in ("feedback_stored", "feedback_given"):
+        st.session_state.pop(k, None)
+    st.rerun()
 # Always, before the first check too: people should know it before they check.
 st.caption(T["history_storage_note"].format(chars=HISTORY_TEXT_CHARS, days=HISTORY_RETENTION_DAYS,
                                             clear=T["clear_history"]))

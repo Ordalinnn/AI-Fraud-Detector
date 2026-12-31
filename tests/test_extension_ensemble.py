@@ -16,6 +16,7 @@ close the loop on the Python side:
 """
 import importlib.util
 import json
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -119,9 +120,10 @@ def _check_the_site(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # Feedback on the server must NOT change the site's model (it used to be
     # trained on it, which the extension could never match).
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")  # undated rows are deleted at startup
     (tmp_path / "feedback.json").write_text(json.dumps([
-        {"Text": "Привет, урок перенесли на пятницу", "Predicted": "SAFE", "UserSaysCorrect": False, "Session": "s"},
-        {"Text": "Ваша карта заблокирована, код из SMS", "Predicted": "FRAUD", "UserSaysCorrect": False, "Session": "s"},
+        {"Time": now, "Text": "Привет, урок перенесли на пятницу", "Predicted": "SAFE", "UserSaysCorrect": False, "Session": "s"},
+        {"Time": now, "Text": "Ваша карта заблокирована, код из SMS", "Predicted": "FRAUD", "UserSaysCorrect": False, "Session": "s"},
     ], ensure_ascii=False), encoding="utf-8")
 
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)

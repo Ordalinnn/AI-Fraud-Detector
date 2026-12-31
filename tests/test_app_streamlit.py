@@ -18,10 +18,14 @@ tests create never touch the real project directory.
 import ast
 import html
 import json
+import logging
+import os
 import re
 import shutil
 import subprocess
+import threading
 import tomllib
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -165,6 +169,106 @@ def test_feedback_button_appends_to_shared_feedback_file(isolated_cwd):
     assert entries[-1]["Session"] == at.session_state["session_id"]
 
 
+def _days_ago(days):
+    """A feedback row's Time, by the server's clock as in app.py."""
+    return (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _row(text, days=0, session="someone else"):
+    return {"Time": _days_ago(days), "Text": text, "Session": session}
+
+
+def _feedback_ns(path):
+    """app.py's feedback functions working on `path`; ns["writes"] lists every write."""
+    ns = _from_app("MAX_FEEDBACK_ENTRIES", "FEEDBACK_RETENTION_DAYS", "_load_json", "_atomic_write_json",
+                   "_feedback_lock", "_is_recent_feedback", "_update_feedback", "append_feedback_entry",
+                   "delete_feedback_of",
+                   FEEDBACK_FILE=path, json=json, os=os, uuid=uuid, threading=threading, st=st,
+                   datetime=datetime, timedelta=timedelta, logger=logging.getLogger("test"))
+    real_write, ns["writes"] = ns["_atomic_write_json"], []
+    ns["_atomic_write_json"] = lambda p, data: (ns["writes"].append(data), real_write(p, data))
+    return ns
+
+
+def _saved(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_feedback_rows_older_than_30_days_or_undated_are_removed(tmp_path):
+    path = tmp_path / "feedback.json"
+    fresh = [_row("fresh", days=29), _row("today")]
+    undated = [{"Text": "no time"}, {**_row("bad time"), "Time": "yesterday"}, {**_row("null time"), "Time": None}, "x"]
+    path.write_text(json.dumps([_row("old", days=31), *undated, *fresh]), encoding="utf-8")
+    ns = _feedback_ns(path)
+    ns["_update_feedback"]()
+    assert _saved(path) == fresh
+    assert len(ns["writes"]) == 1
+
+
+@pytest.mark.parametrize("content", [
+    json.dumps([_row("fresh", days=29)]).encode(), b"[]", b'{"not": "a list"}', b"[{broken", b'["\xff\xfe"]', None])
+def test_feedback_file_is_not_rewritten_when_nothing_changes(tmp_path, content):
+    # Also: a damaged file never breaks the page, which reads it at every run.
+    path = tmp_path / "feedback.json"
+    if content is not None:
+        path.write_bytes(content)
+    ns = _feedback_ns(path)
+    ns["_update_feedback"]()
+    ns["delete_feedback_of"]("a session without rows")
+    assert ns["writes"] == []
+    assert (path.read_bytes() if path.exists() else None) == content
+
+
+def test_a_new_answer_also_removes_old_feedback_rows(tmp_path):
+    path = tmp_path / "feedback.json"
+    fresh, new = _row("fresh", days=29), _row("new")
+    path.write_text(json.dumps([_row("old", days=31), fresh]), encoding="utf-8")
+    _feedback_ns(path)["append_feedback_entry"](new)
+    assert _saved(path) == [fresh, new]
+
+
+def test_every_page_run_uses_the_same_feedback_lock(tmp_path):
+    # Streamlit runs app.py anew each time: a plain module-level lock would
+    # let one session write back the rows another one has just deleted.
+    first, second = (_feedback_ns(tmp_path / "f.json")["_feedback_lock"]() for _ in range(2))
+    assert first is second
+
+
+def test_clear_history_deletes_only_this_sessions_feedback(isolated_cwd):
+    path = isolated_cwd / "feedback.json"
+    other = _row("someone else's message")
+    path.write_text(json.dumps([_row("old message", days=31), other]), encoding="utf-8")
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
+    at.run()
+    assert not at.exception, at.exception
+    assert _saved(path) == [other], "opening the site must delete old rows"
+
+    text = "Start of the message. " + "y" * 178 + "THE REST IS NOT STORED"
+    _submit_message(at, text)
+    for lang in LANG_OPTIONS:
+        at.radio(key="lang_selector").set_value(lang).run()
+        assert not at.exception, at.exception
+        T = get_translations(lang)
+        # 200 and 30 must match FEEDBACK_TEXT_CHARS and FEEDBACK_RETENTION_DAYS in app.py
+        note = T["feedback_privacy_note"].format(chars=200, days=30, clear=T["clear_history"])
+        assert [c.value for c in at.caption].count(note) == 1, lang
+        for part in ("200", "30", T["clear_history"]):
+            assert part in note, (lang, part)
+
+    # The second round answers after the list was cleared: the verdict is still
+    # shown then, so the button that deletes the answer must come back.
+    for answer in ("fb_yes", "fb_no"):
+        at.button(key=answer).click().run()
+        assert not at.exception, at.exception
+        assert [r["Text"] for r in _saved(path)] == [other["Text"], text[:200]]
+        at.button(key="clear_history_btn").click().run()
+        assert not at.exception, at.exception
+        assert _saved(path) == [other]
+        assert not at.session_state["history"]
+        assert not [b for b in at.button if b.key == "clear_history_btn"], "nothing left to delete"
+        assert "feedback_given" not in at.session_state  # "Your feedback was saved" is not true any more
+
+
 def test_batch_csv_over_row_cap_is_truncated_with_warning(isolated_cwd):
     # This app runs as a single shared process, so an unbounded batch upload
     # would run full feature extraction + 4-model inference over every row
@@ -229,7 +333,7 @@ def test_pre_existing_feedback_does_not_leak_or_break_startup(isolated_cwd):
     # must never render it back into anyone's page.
     (isolated_cwd / "feedback.json").write_text(json.dumps([
         {
-            "Time": "2026-01-01 00:00:00",
+            "Time": _days_ago(1),  # older rows are deleted at startup
             "Text": "a brand new scam phrasing not in the core dataset",
             "Predicted": "SAFE",
             "Risk %": 12.0,
@@ -347,7 +451,7 @@ def test_feedback_file_is_capped_at_max_feedback_entries(isolated_cwd):
     max_feedback_entries = 5000  # must match MAX_FEEDBACK_ENTRIES in app.py
 
     seeded_entry = {
-        "Time": "2026-01-01 00:00:00",
+        "Time": _days_ago(1),
         "Predicted": "SAFE",
         "Risk %": 12.0,
         "UserSaysCorrect": True,
@@ -1279,6 +1383,7 @@ def test_nothing_a_visitor_sees_reads_the_servers_clock():
     # That must go through local_now(). Left: the shared feedback file and the cooldown.
     app = Path(APP_PATH).read_text(encoding="utf-8")
     assert [line.strip() for line in re.findall(r".*datetime\.now\(\).*", app)] == [
+        'return when >= datetime.now() - timedelta(days=FEEDBACK_RETENTION_DAYS)',
         '"Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),',
         'st.session_state["deep_analysis_last_click"] = datetime.now()']
 
