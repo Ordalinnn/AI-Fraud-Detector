@@ -33,17 +33,21 @@ contains invented test rows. It exists only to test the code. Never quote number
    - It also masks names after greetings, the "Айгуль С." style, and names from `--names` (one name per line).
    - It cuts URL paths but **keeps the domain**, because the domain is a key signal.
    - Then a **second person reads every row**. Regexes miss names, addresses and school or company names.
-   - `data/` is gitignored too. Commit it with `git add -f` only after that review.
-4. **Do not train on the test set.**
+   - `data/` is gitignored too. Do not commit it: this repository is public.
+4. **Never paste collected messages into the public website.**
+   - Do not press "Full analysis on the website" in the extension, on the phone page or in the Android app with them either. The whole text goes to a cloud server, which stores the first 70 characters (200 if someone presses a feedback button).
+   - Use `evaluate_real.py` (section 3): it runs on your computer. To look at one message, use the offline phone page or the site started on your own laptop.
+   - The site on your laptop stores the same start of the text in `session_data/` and `feedback.json`, in the folder where you started it. Press "Clear history" afterwards and delete both.
+5. **Do not train on the test set.**
    - These messages are for evaluation only.
    - Record the commit hash you evaluate. If you later add messages to training, collect a *new* test set.
-5. **Hard negatives matter.**
+6. **Hard negatives matter.**
    - Collect real legit messages that look risky: bank OTP codes, Kaspi transfers, delivery notices, eGov/1414 SMS, family "send money" chats.
    - The false-alarm rate is measured on these.
-6. **Size.**
+7. **Size.**
    - Aim for at least 50 scam and 50 legit messages per language (kk, ru).
    - Any category with fewer than 30 messages is flagged ⚠ in the report. Its confidence interval is too wide for claims.
-7. **Two labellers.** Each message is labelled by two people. Discard rows they disagree on, or note them in `source`.
+8. **Two labellers.** Each message is labelled by two people. Discard rows they disagree on, or note them in `source`.
 
 ## 2. Label schema (`template.csv`)
 
@@ -75,10 +79,14 @@ This writes `reports/real_world_eval.md` and `reports/real_world_eval.json`. The
   - The best single model is fixed beforehand from the project's own held-out test, not picked on the real data.
   - Each comparison is paired: a bootstrap CI of the difference plus an exact McNemar test.
 
+For the paper, take the rows `kk` and `ru` of the table "By language", `final`: number of
+messages, recall (share of scams caught) and false-alarm rate, each with its interval.
+Anonymised texts that repeat are counted once; the script prints how many it dropped.
+
 Inputs marked SYNTHETIC (in the file name or the `source` column) are written to `*_SYNTHETIC.*` under a warning banner.
 
-**Optional: the same file, old system against new.** This trains the project's
-first system and the current one again and scores your file with both:
+**Optional: the same file, old system against new.** This trains the written-project
+system and the current one again and scores your file with both:
 
 ```bash
 python scripts/run_jury_evaluation.py --real eval/real_world/data/mine.csv
@@ -86,7 +94,7 @@ python scripts/run_jury_evaluation.py --real eval/real_world/data/mine.csv
 
 It writes to a new folder, `reports/jury_evaluation_<date>/`. That retrained system does
 **not** learn from the bank, Kazakhstan-scheme and family files, so its numbers differ
-from the site's. Quote the numbers of `evaluate_real.py`: it scores the site's own model.
+from the site's. For the paper, quote `evaluate_real.py`: it scores the site's own model.
 
 ## 4. Как собирать сообщения (для одноклассников)
 
@@ -103,14 +111,18 @@ from the site's. Quote the numbers of `evaluate_real.py`: it scores the site's o
    - Затем запустите `anonymize.py` (команда выше). Телефоны, карты, ИИН, почта и имена после приветствия заменятся метками.
    - Домен ссылки останется: он нужен модели.
    - Потом **второй человек читает каждую строку** и убирает то, что скрипт пропустил: имена, адреса, названия школ.
-4. **Не добавляйте эти сообщения в обучение.** Это тестовый набор. Если добавили, для проверки соберите новый.
-5. **Обычные сообщения тоже нужны.**
+4. **Никогда не вставляйте собранные сообщения в наш публичный сайт.**
+   - Не нажимайте с ними и ссылку «Подробный анализ на сайте». Весь текст уходит на облачный сервер, и там сохраняются первые 70 символов (200, если нажать кнопку отзыва).
+   - Проверяйте скриптом `evaluate_real.py`: он работает на вашем компьютере. Одно сообщение можно посмотреть на офлайн-странице для телефона или на сайте, запущенном на своём ноутбуке.
+   - Сайт на ноутбуке тоже сохраняет начало текста: `session_data/` и `feedback.json` в папке запуска. После проверки нажмите «Очистить историю» и удалите их.
+5. **Не добавляйте эти сообщения в обучение.** Это тестовый набор. Если добавили, для проверки соберите новый.
+6. **Обычные сообщения тоже нужны.**
    - Нужны настоящие коды из банка, переводы Kaspi, доставка, SMS от eGov/1414, семейные «скинь денег».
    - Именно на них видно, как часто модель ошибочно тревожит.
-6. **Сколько собирать.**
+7. **Сколько собирать.**
    - Минимум 50 мошеннических и 50 обычных на каждый язык (kk, ru).
    - Категория, в которой меньше 30 сообщений, помечается ⚠: выводы по ней делать нельзя.
-7. **Метку ставят двое.** Если двое не согласны, строку не используем.
+8. **Метку ставят двое.** Если двое не согласны, строку не используем.
 
 **Как сохранить таблицу в Excel**
 

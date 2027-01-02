@@ -144,7 +144,8 @@ def load_real_csv(paths) -> pd.DataFrame:
 
 def is_synthetic(df: pd.DataFrame, paths) -> bool:
     names = [str(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths)]
-    return any("SYNTHETIC" in n.upper() for n in names) or df["source"].str.upper().str.contains("SYNTHETIC").any()
+    # bool(): pandas gives a numpy value here, and the JSON report cannot hold it
+    return any("SYNTHETIC" in n.upper() for n in names) or bool(df["source"].str.upper().str.contains("SYNTHETIC").any())
 
 
 # ----------------------------------------------------------------- models

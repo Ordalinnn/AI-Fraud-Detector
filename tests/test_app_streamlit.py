@@ -1289,8 +1289,11 @@ def test_a_link_with_a_text_opens_a_new_form(isolated_cwd):
     assert _box_keys(at) == after
 
 
-def test_a_transcript_comes_with_a_new_form(isolated_cwd, monkeypatch):
+def test_a_transcript_comes_with_a_new_form(isolated_cwd, monkeypatch, request):
     # test_speech.py checks real decoding, where speech-to-text is installed.
+    # The app caches the None model below for the whole process: a later voice
+    # test would get it instead of its own model.
+    request.addfinalizer(st.cache_resource.clear)
     monkeypatch.setattr(speech, "is_available", lambda: True)
     monkeypatch.setattr(speech, "load_model", lambda size=None: None)
     monkeypatch.setattr(speech, "transcribe", lambda model, audio, language=None: {

@@ -188,6 +188,18 @@ def test_synthetic_input_never_writes_the_real_report(tmp_path):
     assert js["meta"]["synthetic"] is True and js["n"] == 10
 
 
+def test_a_file_without_the_synthetic_mark_gives_both_reports(tmp_path):
+    # Invented messages, but named like the team's own file.
+    src = tmp_path / "mine.csv"
+    src.write_text("text,label,language,scam_category,channel,date_month,source,consent\n"
+                   "назовите код,scam,ru,bank_card,sms,2026-12,own SMS,own\n"
+                   "привет,legit,ru,,sms,2026-12,own SMS,own\n", encoding="utf-8")
+    assert ev.main([str(src), "--out-dir", str(tmp_path), "--n-boot", "20"], scorer=_fake_scorer) == 0
+    assert (tmp_path / "real_world_eval.md").exists()
+    js = json.loads((tmp_path / "real_world_eval.json").read_text(encoding="utf-8"))
+    assert js["meta"]["synthetic"] is False and js["n"] == 2
+
+
 def test_best_single_model_is_fixed_from_project_results():
     assert ev.best_single_model() in ev.SINGLE_MODELS
 
